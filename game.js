@@ -181,7 +181,7 @@ function craft(r){if(!canCraft(r)){toast('NOT ENOUGH MATERIALS');return;}for(con
 if(isMobile){
  let pad=$('move-pad'),knob=$('joystick-knob'),touchOrigin=null;
  const resetJoystick=()=>{touchOrigin=null;moveForward=0;moveSide=0;knob.style.transform='translate(-50%, -50%)';};
- pad.addEventListener('touchstart',e=>{e.preventDefault();const t=e.changedTouches[0],r=pad.getBoundingClientRect();touchOrigin={x:r.left+r.width/2,y:r.top+r.height/2,id:t.identifier};},{passive:false});
+ pad.addEventListener('touchstart',e=>{e.preventDefault();const t=e.changedTouches[0],r=pad.getBoundingClientRect();touchOrigin={x:r.left+r.width/2,y:r.top+r.height/2,id:t.identifier};let dx=t.clientX-touchOrigin.x,dy=t.clientY-touchOrigin.y;const max=40,radius=Math.hypot(dx,dy);if(radius>max){dx=dx/radius*max;dy=dy/radius*max;}knob.style.transform=`translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;moveSide=clamp(dx/max,-1,1);moveForward=clamp(-dy/max,-1,1);},{passive:false});
  pad.addEventListener('touchmove',e=>{e.preventDefault();if(!touchOrigin)return;const t=[...e.changedTouches].find(v=>v.identifier===touchOrigin.id)||e.touches[0];if(!t)return;let dx=t.clientX-touchOrigin.x,dy=t.clientY-touchOrigin.y;const max=40,r=Math.hypot(dx,dy);if(r>max){dx=dx/r*max;dy=dy/r*max;}knob.style.transform=`translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;moveSide=clamp(dx/max,-1,1);moveForward=clamp(-dy/max,-1,1);},{passive:false});
  pad.addEventListener('touchend',resetJoystick,{passive:false});pad.addEventListener('touchcancel',resetJoystick,{passive:false});
  let lookTouch=null;
