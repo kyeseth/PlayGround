@@ -76,7 +76,7 @@
       </button>
     </div>
 
-    <!-- Title screen -->
+    <!-- Main menu -->
     <section id="start-screen" class="screen screen--start" role="dialog" aria-modal="true" aria-labelledby="start-title">
       <div class="veil" aria-hidden="true"></div>
       <div class="screen__content">
@@ -84,18 +84,40 @@
         <h1 class="title" id="start-title">Flat<span class="title__dot">.</span></h1>
         <p class="lede">A quiet wander among spruce and grass,<br>from morning gold to starlit night.</p>
 
-        <div class="cta-row">
-          <button id="start-btn" class="btn btn--primary" type="button" aria-label="Start">
-            <span>Start</span>
+        <p class="world-line">
+          <span class="world-line__label">World</span>
+          <strong id="world-seed">#001033</strong>
+          <span class="world-line__note" id="world-note">The first clearing</span>
+        </p>
+
+        <div class="menu-actions">
+          <button id="play-btn" class="btn btn--primary" type="button" aria-label="Play">
+            <span>Play</span>
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
               <path d="M5 12h13M12.5 5.5 19 12l-6.5 6.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
           </button>
-          <p class="cta-note">
-            <span class="desktop-only">Mouse look &amp; keyboard</span>
-            <span class="touch-only">Touch to look &amp; move</span>
-          </p>
+          <button id="new-world-btn" class="btn btn--ghost" type="button" aria-label="Create new world">
+            <span>Create new world</span>
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
+          </button>
+          <button id="menu-settings-btn" class="btn btn--ghost" type="button" aria-label="Settings">
+            <span>Settings</span>
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path d="M4 7h9M17 7h3M4 17h3M11 17h9M4 12h4M12 12h8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+              <circle cx="15" cy="7" r="2" fill="none" stroke="currentColor" stroke-width="1.8"/>
+              <circle cx="9" cy="17" r="2" fill="none" stroke="currentColor" stroke-width="1.8"/>
+              <circle cx="10" cy="12" r="2" fill="none" stroke="currentColor" stroke-width="1.8"/>
+            </svg>
+          </button>
         </div>
+
+        <p class="cta-note cta-note--menu">
+          <span class="desktop-only">Mouse look &amp; keyboard</span>
+          <span class="touch-only">Touch to look &amp; move</span>
+        </p>
 
         <ul class="legend desktop-only" aria-label="Controls">
           <li><span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span class="legend__label">Move</span></li>
@@ -136,7 +158,7 @@
           </div>
         </div>
 
-        <div class="cta-row">
+        <div class="cta-row cta-row--pause">
           <button id="resume-btn" class="btn btn--primary" type="button" aria-label="Resume">
             <span>Resume</span>
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
@@ -144,11 +166,79 @@
             </svg>
           </button>
           <button id="restart-btn" class="btn btn--ghost" type="button">Restart walk</button>
+          <button id="pause-settings-btn" class="btn btn--ghost" type="button">Settings</button>
+          <button id="menu-btn" class="btn btn--ghost" type="button">Main menu</button>
         </div>
 
         <p class="cta-note cta-note--pause">
           <span class="desktop-only">Press Enter to keep walking</span>
           <span class="touch-only">Tap Resume to keep walking</span>
+        </p>
+      </div>
+    </section>
+
+    <!-- Settings screen -->
+    <section id="settings-screen" class="screen screen--settings" role="dialog" aria-modal="true" aria-labelledby="settings-title" hidden>
+      <div class="veil" aria-hidden="true"></div>
+      <div class="screen__content">
+        <p class="eyebrow"><i aria-hidden="true"></i>Options</p>
+        <h1 class="title title--pause title--settings" id="settings-title">Settings<span class="title__dot">.</span></h1>
+        <p class="lede">Shape the view and how the meadow runs.</p>
+
+        <div class="settings-panel" role="group" aria-label="Game settings">
+          <div class="setting">
+            <div class="setting__head">
+              <label class="setting__name" for="setting-fov">Field of view</label>
+              <output class="setting__value" id="setting-fov-value" for="setting-fov">72°</output>
+            </div>
+            <input class="setting__range" id="setting-fov" type="range" min="60" max="100" step="1" value="72" autocomplete="off">
+            <p class="setting__hint">How wide the view opens onto the meadow. Running adds a small boost.</p>
+          </div>
+
+          <div class="setting">
+            <div class="setting__head">
+              <label class="setting__name" for="setting-fps">Frame rate limit</label>
+            </div>
+            <span class="setting__select-wrap">
+              <select class="setting__select" id="setting-fps">
+                <option value="0">Display default</option>
+                <option value="120">120 fps</option>
+                <option value="60">60 fps</option>
+                <option value="30">30 fps</option>
+              </select>
+            </span>
+            <p class="setting__hint">Caps how often the world updates and redraws. A lower cap saves battery.</p>
+          </div>
+
+          <div class="setting">
+            <div class="setting__head">
+              <label class="setting__name" for="setting-quality">Graphics quality</label>
+            </div>
+            <span class="setting__select-wrap">
+              <select class="setting__select" id="setting-quality">
+                <option value="auto">Auto</option>
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+              </select>
+            </span>
+            <p class="setting__hint" id="setting-quality-note">Adapts resolution and detail to this device.</p>
+          </div>
+        </div>
+
+        <div class="cta-row cta-row--settings">
+          <button id="settings-back-btn" class="btn btn--primary btn--back" type="button" aria-label="Back">
+            <span>Back</span>
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path d="M19 12H6M11.5 5.5 5 12l6.5 6.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+          <button id="settings-reset-btn" class="btn btn--ghost" type="button">Reset defaults</button>
+        </div>
+
+        <p class="cta-note cta-note--pause">
+          <span class="desktop-only">Esc to go back</span>
+          <span class="touch-only">Tap Back to return</span>
         </p>
       </div>
     </section>

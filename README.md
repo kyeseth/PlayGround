@@ -8,6 +8,14 @@ Open `index.html` through any static file server, or run the project's `start.sh
 
 No build step, no dependencies, no network requests.
 
+The main menu offers **Play** (continue the current walk), **Create new world** and **Settings**. Creating a new world generates a fresh seed, regrows the spruce groves and grass clumps, resets the walk to the clearing and starts immediately. The last created world and your settings are remembered in local storage. The pause screen also opens Settings and lets you return to the main menu.
+
+### Settings
+
+- **Field of view** — 60° to 100° (default 72°), applied live to the menu preview and the walk. Running adds a small boost on top.
+- **Frame rate limit** — Display default, 120, 60 or 30 fps. Lower limits update and redraw less often to save battery.
+- **Graphics quality** — Auto, Low, Medium or High. Controls render resolution, anisotropic ground filtering, near-versus-far grass layers and the tree draw distance. Auto caps resolution on software rasterisers. **Reset defaults** restores 72°, display frame rate and Auto quality.
+
 ## Controls
 
 | Action | Keyboard & mouse | Touch |
@@ -19,13 +27,13 @@ No build step, no dependencies, no network requests.
 | Pause | `Esc` | Pause button |
 | Resume | `Enter` or **Resume** | **Resume** |
 
-The walk is endless. Distance walked and the current time of day are shown in the HUD, the pause screen shows distance, time out and time of day, and it lets you restart from the centre of the world. A full day runs for five minutes of walking, starting at 07:06.
+The walk is endless. Distance walked and the current time of day are shown in the HUD, the pause screen shows distance, time out and time of day, and it lets you resume, restart the current world, open settings or return to the main menu. A full day runs for five minutes of walking, starting at 07:06.
 
 ## How it works
 
 - `index.html` — title screen, pause screen, HUD, and touch controls.
 - `styles.css` — responsive layout, safe-area handling, touch controls, reduced-motion support.
-- `game.js` — WebGL 2 renderer. A shared cycle state advances the sun and moon along a twelve-hour arc and samples a sky/light palette keyed by the sun's elevation. A procedural sky with sun halo, moon disc, twilit horizon band and twinkling stars is drawn first, then a camera-centred terrain mesh raised by a shared analytic height field (two long swells and a small ripple, about ±1.7 m) so the ground, grass, trees and camera all stay rooted to the same surface. The ground shader mixes dirt, leaf litter, mossy lush patches, worn bare earth, slope light and distance haze. Spruce trees are low-poly instanced meshes scattered deterministically in world-anchored cells around the camera, with solid trunks, billowing bough tiers and a breeze in the crown; their lighting follows the same moving key and ambient light. Grass is drawn as instanced 3D blades: each layer is a tile of tufts built once at start-up, repeated in whole periods around the camera and faded out before it wraps, so the meadow is world-anchored and endless. Blades bend, taper and sway in the wind. Sky, haze, ground, grass and trees all read the same palette and directional glow, so the scene transitions together from dawn to night.
+- `game.js` — WebGL 2 renderer. A shared cycle state advances the sun and moon along a twelve-hour arc and samples a sky/light palette keyed by the sun's elevation. A procedural sky with sun halo, moon disc, twilit horizon band and twinkling stars is drawn first, then a camera-centred terrain mesh raised by a shared analytic height field (two long swells and a small ripple, about ±1.7 m) so the ground, grass, trees and camera all stay rooted to the same surface. The ground shader mixes dirt, leaf litter, mossy lush patches, worn bare earth, slope light and distance haze. Spruce trees are low-poly instanced meshes scattered deterministically in world-anchored cells around the camera, with solid trunks, billowing bough tiers and a breeze in the crown; their lighting follows the same moving key and ambient light. Grass is drawn as instanced 3D blades: each layer is a tile of tufts built once at start-up (and rebuilt for a new world seed), repeated in whole periods around the camera and faded out before it wraps, so the meadow is world-anchored and endless. Blades bend, taper and sway in the wind. Sky, haze, ground, grass and trees all read the same palette and directional glow, so the scene transitions together from dawn to night. A seed-derived layout reshuffles tree cells, forest field offsets, grass clump offsets and grass instance seeds, while the ground's lush patches read the same offsets through uniforms so ground and tufts always agree. Settings drive the camera FOV, the `requestAnimationFrame` draw limiter, render-resolution caps, anisotropy, grass-layer selection and tree fade distance; the main menu, pause screen and settings dialog share one state machine with keyboard and touch focus handling.
 - `textures/ground.png` — a seamless 1024×1024 ground texture (dirt, fallen leaves, gravel and sticks), tiled with mipmaps and anisotropic filtering (or a negative LOD bias on software renderers) and broken up by slow colour drift.
 
 No libraries or 3D models are used. Desktop play captures the mouse with Pointer Lock; if that is blocked, drag-to-look takes over automatically. On touch devices the game swaps in an on-screen joystick and jump button. On software rasterisers (llvmpipe, SwiftShader) the backing resolution is capped and anisotropic filtering is skipped to keep the walk fluid; the wind is stilled when reduced motion is requested.
