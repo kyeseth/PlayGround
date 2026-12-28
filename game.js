@@ -144,7 +144,7 @@ function updateHUD(){
  const objective=state.objective===0?'Gather 3 wood and 2 stone to prepare for the night.':state.objective===1?'Make a campfire. The cold is coming.':state.objective===2?'Find the lookout tower to the northeast.':'The radio signal is coming from somewhere beyond the ridge.';
  $('objective-text').textContent=objective;
 }
-function startGame(){state.started=true;state.paused=false;document.querySelectorAll('.hud').forEach(e=>e.classList.remove('hidden'));$('overlay').classList.add('hidden');$('pause-screen').classList.add('hidden');$('crosshair').classList.remove('hidden');if(!isMobile)renderer.domElement.requestPointerLock?.();updateHUD();}
+function startGame(){state.started=true;state.paused=false;document.querySelectorAll('.hud').forEach(e=>e.classList.remove('hidden'));$('overlay').classList.add('hidden');$('pause-screen').classList.add('hidden');$('crosshair').classList.remove('hidden');if(isMobile)$('touch-controls').classList.remove('hidden');if(!isMobile)renderer.domElement.requestPointerLock?.();updateHUD();}
 $('start-button').addEventListener('click',startGame);
 $('resume-button').addEventListener('click',()=>{state.paused=false;$('pause-screen').classList.add('hidden');if(!isMobile)renderer.domElement.requestPointerLock?.();});
 function pause(){if(!state.started||!state.alive)return;state.paused=true;$('pause-screen').classList.remove('hidden');document.exitPointerLock?.();}
@@ -191,7 +191,18 @@ function attack(){if(!state.started||state.paused||state.attacking>0)return;stat
 }
 
 // Touch joystick and action buttons mirror the keyboard controls.
-if(isMobile){let pad=$('move-pad'),touchOrigin=null;pad.addEventListener('touchstart',e=>{e.preventDefault();touchOrigin={x:e.touches[0].clientX,y:e.touches[0].clientY};},{passive:false});pad.addEventListener('touchmove',e=>{e.preventDefault();if(!touchOrigin)return;const t=e.touches[0],dx=t.clientX-touchOrigin.x,dy=t.clientY-touchOrigin.y;keys.KeyW=dy<-12;keys.KeyS=dy>12;keys.KeyA=dx<-12;keys.KeyD=dx>12;yaw-=dx*.0007;touchOrigin={x:t.clientX,y:t.clientY};},{passive:false});pad.addEventListener('touchend',()=>{touchOrigin=null;keys.KeyW=keys.KeyS=keys.KeyA=keys.KeyD=false;});document.querySelectorAll('.touch-actions button').forEach(b=>{const a=b.dataset.action;b.addEventListener('touchstart',e=>{e.preventDefault();if(a==='attack')attack();if(a==='interact')interact();if(a==='run')keys.ShiftLeft=true;},{passive:false});b.addEventListener('touchend',()=>{if(a==='run')keys.ShiftLeft=false;});});}
+if(isMobile){
+ let pad=$('move-pad'),knob=$('joystick-knob'),touchOrigin=null;
+ const resetJoystick=()=>{touchOrigin=null;knob.style.transform='translate(-50%, -50%)';keys.KeyW=keys.KeyS=keys.KeyA=keys.KeyD=false;};
+ pad.addEventListener('touchstart',e=>{e.preventDefault();const t=e.changedTouches[0],r=pad.getBoundingClientRect();touchOrigin={x:r.left+r.width/2,y:r.top+r.height/2,id:t.identifier};},{passive:false});
+ pad.addEventListener('touchmove',e=>{e.preventDefault();if(!touchOrigin)return;const t=[...e.changedTouches].find(v=>v.identifier===touchOrigin.id)||e.touches[0];if(!t)return;let dx=t.clientX-touchOrigin.x,dy=t.clientY-touchOrigin.y;const max=40,r=Math.hypot(dx,dy);if(r>max){dx=dx/r*max;dy=dy/r*max;}knob.style.transform=`translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;keys.KeyW=dy<-8;keys.KeyS=dy>8;keys.KeyA=dx<-8;keys.KeyD=dx>8;},{passive:false});
+ pad.addEventListener('touchend',resetJoystick,{passive:false});pad.addEventListener('touchcancel',resetJoystick,{passive:false});
+ let lookTouch=null;
+ renderer.domElement.addEventListener('touchstart',e=>{if(!state.started||state.paused)return;const t=e.changedTouches[0],r=pad.getBoundingClientRect();if(t.clientX<r.right+30)return;lookTouch={x:t.clientX,y:t.clientY,id:t.identifier};},{passive:true});
+ renderer.domElement.addEventListener('touchmove',e=>{if(!lookTouch)return;const t=[...e.changedTouches].find(v=>v.identifier===lookTouch.id);if(!t)return;const dx=t.clientX-lookTouch.x,dy=t.clientY-lookTouch.y;yaw-=dx*.004;pitch=clamp(pitch-dy*.003,-.16,.55);lookTouch={x:t.clientX,y:t.clientY,id:t.identifier};},{passive:true});
+ renderer.domElement.addEventListener('touchend',()=>{lookTouch=null;},{passive:true});
+ document.querySelectorAll('.touch-actions button').forEach(b=>{const a=b.dataset.action;b.addEventListener('touchstart',e=>{e.preventDefault();if(a==='attack')attack();if(a==='interact')interact();if(a==='run')keys.ShiftLeft=true;},{passive:false});b.addEventListener('touchend',()=>{if(a==='run')keys.ShiftLeft=false;},{passive:true});});
+}
 
 const mini=$('minimap'),mctx=mini.getContext('2d');
 function drawMap(){const w=mini.width,h=mini.height;mctx.clearRect(0,0,w,h);mctx.save();mctx.beginPath();mctx.arc(w/2,h/2,w/2-2,0,Math.PI*2);mctx.clip();mctx.fillStyle='#344a3b';mctx.fillRect(0,0,w,h);for(let i=0;i<90;i++){let x=(i*73%w),y=(i*119%h);mctx.fillStyle=i%3?'#536a4b':'#66784e';mctx.beginPath();mctx.arc(x,y,2+i%4,0,Math.PI*2);mctx.fill();}mctx.fillStyle='#477d7c';mctx.beginPath();mctx.ellipse(w*.38,h*.67,9,6,-.4,0,Math.PI*2);mctx.fill();mctx.strokeStyle='#aa9a73';mctx.lineWidth=2;mctx.beginPath();mctx.moveTo(w*.52,h);mctx.lineTo(w*.52,h*.44);mctx.stroke();

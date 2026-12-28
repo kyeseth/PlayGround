@@ -7,6 +7,7 @@
   <link rel="icon" href="data:," />
   <title>ASHFALL — The Long Night</title>
   <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="mobile.css" />
   <script type="importmap">
     {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}
   </script>
@@ -36,8 +37,8 @@
     <div id="prompt" class="prompt"></div>
     <div id="crosshair" class="crosshair hidden"><i></i><i></i></div>
     <div id="hotbar" class="hud hidden"></div>
-    <div id="touch-controls" class="hidden">
-      <div id="move-pad"><span class="pad-up">▲</span><span class="pad-left">◀</span><span class="pad-center">●</span><span class="pad-right">▶</span><span class="pad-down">▼</span></div>
+    <div id="touch-controls" class="hidden" aria-label="Touch controls">
+      <div id="move-pad"><span id="joystick-knob"></span></div>
       <div class="touch-actions"><button data-action="attack">HIT</button><button data-action="interact">USE</button><button data-action="run">RUN</button></div>
     </div>
     <section id="overlay" class="overlay">
