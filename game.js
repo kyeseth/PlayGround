@@ -18,13 +18,27 @@ const compassWindow = byId('compass-window');
 const compassTrack = byId('compass-track');
 const startScreen = byId('start-screen');
 const pauseScreen = byId('pause-screen');
-const startBtn = byId('start-btn');
+const settingsScreen = byId('settings-screen');
+const playBtn = byId('play-btn');
+const newWorldBtn = byId('new-world-btn');
+const menuSettingsBtn = byId('menu-settings-btn');
+const pauseSettingsBtn = byId('pause-settings-btn');
+const menuBtn = byId('menu-btn');
 const resumeBtn = byId('resume-btn');
 const restartBtn = byId('restart-btn');
 const pauseBtn = byId('pause-btn');
 const pauseDistance = byId('pause-distance');
 const pauseTime = byId('pause-time');
 const pauseTod = byId('pause-tod');
+const worldSeedEl = byId('world-seed');
+const worldNote = byId('world-note');
+const fovInput = byId('setting-fov');
+const fovValue = byId('setting-fov-value');
+const fpsSelect = byId('setting-fps');
+const qualitySelect = byId('setting-quality');
+const qualityNote = byId('setting-quality-note');
+const settingsBackBtn = byId('settings-back-btn');
+const settingsResetBtn = byId('settings-reset-btn');
 const touchControls = byId('touch-controls');
 const joystick = byId('joystick');
 const joystickKnob = byId('joystick-knob');
@@ -328,6 +342,7 @@ const GRASS_LAYERS = [
     bare: 0.22, // gentle clumping so the near clumps dissolve into cover
     sparse: 1.35,
     size: 1.2,
+    far: true, // skipped on Low graphics quality
   },
 ];
 
@@ -347,7 +362,6 @@ const GRASS_FIELD = {
 const TREE_CELL_SIZE = 18;
 const TREE_FADE_START = 124;
 const TREE_FADE_END = 176;
-const TREE_SEED = 1033;
 const TREE_FOREST = {
   macroFreq: 0.036,
   midFreq: 0.09,
@@ -363,6 +377,171 @@ const TREE_FOREST = {
   sunKeep: 0.25,
 };
 const SUN_AZIMUTH = Math.atan2(SUN_DIR[0], -SUN_DIR[2]);
+
+/* --------------------------------------------------------------------------
+   Worlds — a seed reshuffles the spruce groves, grass clumps and their
+   placement; the analytic terrain and spawn clearing stay shared so every
+   world opens cleanly with the sun ahead-right.
+   -------------------------------------------------------------------------- */
+
+const DEFAULT_WORLD_SEED = 1033;
+const DEFAULT_WORLD_LAYOUT = {
+  treeSeed: 1033,
+  forestMacroOffset: [0.0, 2.1],
+  forestMidOffset: [0.0, 0.0],
+  grassMacroOffset: [9.25, 16.4],
+  grassMidOffset: [26.3, 34.9],
+  grassSeeds: [11, 29],
+};
+let worldSeed = DEFAULT_WORLD_SEED;
+let worldLayout = DEFAULT_WORLD_LAYOUT;
+let worldGrassSeeds = DEFAULT_WORLD_LAYOUT.grassSeeds.slice();
+
+function deriveWorldLayout(seed) {
+  if (seed === DEFAULT_WORLD_SEED) {
+    return {
+      treeSeed: DEFAULT_WORLD_LAYOUT.treeSeed,
+      forestMacroOffset: DEFAULT_WORLD_LAYOUT.forestMacroOffset.slice(),
+      forestMidOffset: DEFAULT_WORLD_LAYOUT.forestMidOffset.slice(),
+      grassMacroOffset: DEFAULT_WORLD_LAYOUT.grassMacroOffset.slice(),
+      grassMidOffset: DEFAULT_WORLD_LAYOUT.grassMidOffset.slice(),
+      grassSeeds: DEFAULT_WORLD_LAYOUT.grassSeeds.slice(),
+    };
+  }
+
+  const rand = mulberry32((seed ^ 0x5bd1e995) >>> 0);
+  const range = (min, max) => min + (max - min) * rand();
+  const treeSeed = Math.floor(rand() * 1e9);
+  const forestMacroOffset = [range(0, 100), range(0, 100)];
+  const forestMidOffset = [range(0, 100), range(0, 100)];
+  const grassSeeds = [Math.floor(rand() * 99999) + 1, Math.floor(rand() * 99999) + 1];
+
+  // Prefer grass clump offsets that put a decent tuft patch inside the
+  // starting clearing, so every fresh world reads as a meadow, not bare soil.
+  let grassMacroOffset = [range(0, 100), range(0, 100)];
+  let grassMidOffset = [range(0, 100), range(0, 100)];
+  for (let attempt = 0; attempt < 16; attempt++) {
+    const macroOffset = [range(0, 100), range(0, 100)];
+    const midOffset = [range(0, 100), range(0, 100)];
+    const macro = valueNoise(macroOffset[0], macroOffset[1]);
+    const mid = valueNoise(midOffset[0], midOffset[1]);
+    const val = macro * GRASS_FIELD.macroWeight + mid * (1 - GRASS_FIELD.macroWeight);
+    grassMacroOffset = macroOffset;
+    grassMidOffset = midOffset;
+    if (val >= 0.5 && val <= 0.78) break;
+  }
+
+  return {
+    treeSeed,
+    forestMacroOffset,
+    forestMidOffset,
+    grassMacroOffset,
+    grassMidOffset,
+    grassSeeds,
+  };
+}
+
+function formatWorldSeed(seed) {
+  return `#${String(seed).padStart(6, '0')}`;
+}
+
+function updateWorldLabels() {
+  worldSeedEl.textContent = formatWorldSeed(worldSeed);
+  worldNote.textContent = worldSeed === DEFAULT_WORLD_SEED
+    ? 'The first clearing'
+    : 'A fresh clearing';
+}
+
+/* --------------------------------------------------------------------------
+   Settings — field of view, frame-rate limit and graphics quality
+   -------------------------------------------------------------------------- */
+
+const SETTINGS_KEY = 'flat.settings.v1';
+const WORLD_KEY = 'flat.world.v1';
+const FOV_MIN = 60;
+const FOV_MAX = 100;
+const DEFAULT_SETTINGS = { fov: 72, frameRate: 0, quality: 'auto' };
+const QUALITY_PRESETS = {
+  auto: {
+    pixelRatioCap: 2,
+    farGrass: true,
+    treeFadeStart: TREE_FADE_START,
+    treeFadeEnd: TREE_FADE_END,
+    aniso: 'auto',
+    note: 'Adapts resolution and detail to this device. Recommended.',
+  },
+  low: {
+    pixelRatioCap: 0.85,
+    farGrass: false,
+    treeFadeStart: 72,
+    treeFadeEnd: 104,
+    aniso: 0,
+    note: 'Lower resolution, near grass only and a shorter forest view.',
+  },
+  medium: {
+    pixelRatioCap: 1.4,
+    farGrass: true,
+    treeFadeStart: 102,
+    treeFadeEnd: 144,
+    aniso: 4,
+    note: 'Balanced resolution, full grass and a medium forest view.',
+  },
+  high: {
+    pixelRatioCap: 2,
+    farGrass: true,
+    treeFadeStart: TREE_FADE_START,
+    treeFadeEnd: TREE_FADE_END,
+    aniso: 'max',
+    note: 'Full resolution, full grass, the farthest trees and sharpest ground.',
+  },
+};
+
+let settings = { ...DEFAULT_SETTINGS };
+let currentPreset = QUALITY_PRESETS.auto;
+let settingsOpen = false;
+let settingsOrigin = 'title';
+
+function loadStoredState() {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        const fov = Number(parsed.fov);
+        if (Number.isFinite(fov)) settings.fov = clamp(Math.round(fov), FOV_MIN, FOV_MAX);
+        const frameRate = Number(parsed.frameRate);
+        if ([0, 30, 60, 120].includes(frameRate)) settings.frameRate = frameRate;
+        if (typeof parsed.quality === 'string' && Object.prototype.hasOwnProperty.call(QUALITY_PRESETS, parsed.quality)) {
+          settings.quality = parsed.quality;
+        }
+      }
+    }
+  } catch (error) {
+    // Storage can be unavailable (private mode, sandboxed frames): use defaults.
+  }
+  try {
+    const savedSeed = Number(localStorage.getItem(WORLD_KEY));
+    if (Number.isInteger(savedSeed) && savedSeed >= 1 && savedSeed <= 999999) worldSeed = savedSeed;
+  } catch (error) {
+    // Ignore unavailable storage.
+  }
+}
+
+function persistSettings() {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  } catch (error) {
+    // Settings still apply for this session.
+  }
+}
+
+function persistWorld() {
+  try {
+    localStorage.setItem(WORLD_KEY, String(worldSeed));
+  } catch (error) {
+    // World stays active for this session.
+  }
+}
 
 const WIND_DIRECTION = (() => {
   const x = 0.83;
@@ -541,6 +720,8 @@ uniform float uTile;
 uniform float uLodBias;
 uniform float uFogDensity;
 uniform float uFogPower;
+uniform vec2 uGrassMacroOffset;
+uniform vec2 uGrassMidOffset;
 
 float hash21(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -562,8 +743,8 @@ void main() {
 
   // Shared grass clump field: lush mossy patches under thick tufts, worn warm
   // soil where the meadow is bare. Used here so ground and tufts agree.
-  float grassMacro = vnoise(p * ${glslNumber(GRASS_FIELD.macroFreq)} + vec2(${glslNumber(GRASS_FIELD.macroOffset[0])}, ${glslNumber(GRASS_FIELD.macroOffset[1])}));
-  float grassMid = vnoise(p * ${glslNumber(GRASS_FIELD.midFreq)} + vec2(${glslNumber(GRASS_FIELD.midOffset[0])}, ${glslNumber(GRASS_FIELD.midOffset[1])}));
+  float grassMacro = vnoise(p * ${glslNumber(GRASS_FIELD.macroFreq)} + uGrassMacroOffset);
+  float grassMid = vnoise(p * ${glslNumber(GRASS_FIELD.midFreq)} + uGrassMidOffset);
   float fieldVal = grassMacro * ${glslNumber(GRASS_FIELD.macroWeight)} + grassMid * ${glslNumber(1 - GRASS_FIELD.macroWeight)};
   float lush = smoothstep(0.3, 0.58, fieldVal);
   float dry = smoothstep(0.58, 0.34, grassMacro);
@@ -874,7 +1055,6 @@ void main() {
 
 let renderer = null;
 let contextLost = false;
-let maxDevicePixelRatio = 2;
 
 // Software rasterisers (llvmpipe, SwiftShader) get cheaper texture filtering
 // and a capped backing resolution so the walk stays fluid without a GPU.
@@ -925,6 +1105,13 @@ function getUniforms(gl, program, names) {
   return uniforms;
 }
 
+function anisotropySamples(gl, aniso, preset = currentPreset) {
+  if (!aniso || !preset.aniso) return 1;
+  const max = gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 1;
+  const wanted = preset.aniso === 'auto' || preset.aniso === 'max' ? 8 : Number(preset.aniso) || 1;
+  return Math.max(1, Math.min(wanted, max));
+}
+
 function createGroundTexture(gl, aniso) {
   const texture = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -946,7 +1133,7 @@ function createGroundTexture(gl, aniso) {
       gl.generateMipmap(gl.TEXTURE_2D);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       if (aniso) {
-        const samples = Math.min(8, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT));
+        const samples = anisotropySamples(gl, aniso);
         gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, samples);
       }
     }
@@ -1015,10 +1202,10 @@ function sampleGrassField(x, z) {
 
 // Builds every blade for one tile of grass: a tuft's blades fan out from a
 // shared heart and lean outward, with coherent hue, size and dryness.
-function buildGrassInstances(layer) {
+function buildGrassInstances(layer, seed = layer.seed) {
   const period = layer.cells * layer.cellSize;
   const half = period / 2;
-  const rand = mulberry32(layer.seed * 7919 + 101);
+  const rand = mulberry32(seed * 7919 + 101);
   const mix = (a, b, t) => a + (b - a) * t;
   const data = [];
 
@@ -1062,8 +1249,8 @@ function buildGrassInstances(layer) {
   return { data: new Float32Array(data), instances: data.length / 8, period };
 }
 
-function createGrassMesh(gl, layer) {
-  const { data, instances, period } = buildGrassInstances(layer);
+function createGrassMesh(gl, layer, seed = layer.seed) {
+  const { data, instances, period } = buildGrassInstances(layer, seed);
 
   // One shared blade strip: two vertices per row, root to tip.
   const rows = layer.segments + 1;
@@ -1111,7 +1298,28 @@ function createGrassMesh(gl, layer) {
   gl.vertexAttribDivisor(3, 1);
   gl.bindVertexArray(null);
 
-  return { vao, indexCount: indices.length, instances, period };
+  return {
+    vao,
+    indexCount: indices.length,
+    instances,
+    period,
+    buffers: [stripVbo, ibo, instanceVbo],
+  };
+}
+
+function disposeGrassMesh(gl, mesh) {
+  gl.deleteVertexArray(mesh.vao);
+  for (const buffer of mesh.buffers) gl.deleteBuffer(buffer);
+}
+
+function rebuildGrassLayers() {
+  if (!renderer) return;
+  const { gl } = renderer;
+  for (const entry of renderer.grassLayers) disposeGrassMesh(gl, entry.mesh);
+  renderer.grassLayers = GRASS_LAYERS.map((layer, index) => ({
+    layer,
+    mesh: createGrassMesh(gl, layer, worldGrassSeeds[index]),
+  }));
 }
 
 /* --------------------------------------------------------------------------
@@ -1124,9 +1332,10 @@ let activeTreeCellZ = NaN;
 let treeInstancesDirty = true;
 
 function treeCellHash(cx, cz, salt) {
+  const treeSeed = worldLayout.treeSeed;
   return hash2(
-    cx * 1.913 + salt * 37.17 + 13.3 + TREE_SEED * 0.731,
-    cz * 1.913 - salt * 91.31 - 7.9 + TREE_SEED * 1.237,
+    cx * 1.913 + salt * 37.17 + 13.3 + treeSeed * 0.731,
+    cz * 1.913 - salt * 91.31 - 7.9 + treeSeed * 1.237,
   );
 }
 
@@ -1183,8 +1392,9 @@ function ensureActiveTrees(camX, camZ) {
   activeTreeCellX = cx;
   activeTreeCellZ = cz;
 
-  const range = Math.ceil((TREE_FADE_END + TREE_CELL_SIZE) / TREE_CELL_SIZE);
-  const maxDist = TREE_FADE_END + TREE_CELL_SIZE;
+  const fadeEnd = currentPreset.treeFadeEnd;
+  const range = Math.ceil((fadeEnd + TREE_CELL_SIZE) / TREE_CELL_SIZE);
+  const maxDist = fadeEnd + TREE_CELL_SIZE;
   const trees = [];
   for (let gz = cz - range; gz <= cz + range; gz++) {
     for (let gx = cx - range; gx <= cx + range; gx++) {
@@ -1497,6 +1707,7 @@ function createRenderer() {
   const groundUniforms = getUniforms(gl, groundProgram, [
     'uViewProj', 'uCamPos', 'uLightDir', 'uFlatLight', 'uSunHorizon',
     'uHorizonCol', 'uGlowTint', 'uGround', 'uTile', 'uLodBias', 'uFogDensity', 'uFogPower',
+    'uGrassMacroOffset', 'uGrassMidOffset',
   ]);
   const grassUniforms = getUniforms(gl, grassProgram, [
     'uViewProj', 'uCamPos', 'uSunHorizon', 'uTime', 'uPeriod',
@@ -1521,18 +1732,18 @@ function createRenderer() {
   gl.bindVertexArray(null);
 
   const groundMesh = createGroundMesh(gl, groundProgram);
-  const grassLayers = GRASS_LAYERS.map((layer) => ({
+  const grassLayers = GRASS_LAYERS.map((layer, index) => ({
     layer,
-    mesh: createGrassMesh(gl, layer),
+    mesh: createGrassMesh(gl, layer, worldGrassSeeds[index]),
   }));
   const treeMesh = createTreeMesh(gl);
 
   const software = isSoftwareRenderer(gl);
-  if (software) maxDevicePixelRatio = 1;
   const aniso = software
     ? null
     : (gl.getExtension('EXT_texture_filter_anisotropic') ||
       gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic'));
+  const maxAniso = aniso ? (gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 1) : 1;
   const groundTexture = createGroundTexture(gl, aniso);
   // Without anisotropic filtering a negative LOD bias keeps the mid-ground crisp.
   const lodBias = aniso ? 0 : -0.65;
@@ -1541,13 +1752,39 @@ function createRenderer() {
     gl, skyProgram, groundProgram, grassProgram, treeProgram,
     skyUniforms, groundUniforms, grassUniforms, treeUniforms,
     skyVao, groundMesh, grassLayers, treeMesh, groundTexture, lodBias,
+    software, aniso, maxAniso,
   };
+}
+
+function applyQualityToRenderer() {
+  if (!renderer) return;
+  const { gl, aniso, groundTexture } = renderer;
+  const samples = anisotropySamples(gl, aniso);
+  if (aniso) {
+    gl.bindTexture(gl.TEXTURE_2D, groundTexture);
+    gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, samples);
+  }
+  renderer.lodBias = samples > 1 ? 0 : -0.65;
+  // Force the forest cells to be gathered again for the new draw distance.
+  activeTrees = [];
+  activeTreeCellX = NaN;
+  activeTreeCellZ = NaN;
+  treeInstancesDirty = true;
+}
+
+function applySettings() {
+  currentPreset = QUALITY_PRESETS[settings.quality] || QUALITY_PRESETS.auto;
+  player.fov = settings.fov;
+  applyQualityToRenderer();
+  resize();
+  updateSettingsUI();
 }
 
 function initRenderer() {
   try {
     renderer = createRenderer();
     treeInstancesDirty = true;
+    applyQualityToRenderer();
     graphicsNote.hidden = true;
     resize();
   } catch (error) {
@@ -1724,6 +1961,50 @@ function populatePauseScreen() {
   pauseTod.textContent = `${formatHour(currentCycle.hours)} · ${phaseName(currentCycle.hours)}`;
 }
 
+function updateFovSliderFill() {
+  const ratio = (settings.fov - FOV_MIN) / (FOV_MAX - FOV_MIN);
+  fovInput.style.setProperty('--fill', `${(ratio * 100).toFixed(1)}%`);
+}
+
+function updateSettingsUI() {
+  fovInput.value = String(settings.fov);
+  fovValue.textContent = `${settings.fov}°`;
+  updateFovSliderFill();
+  fpsSelect.value = String(settings.frameRate);
+  qualitySelect.value = settings.quality;
+  qualityNote.textContent = currentPreset.note;
+}
+
+function openSettings(origin) {
+  if (settingsOpen) return;
+  settingsOrigin = origin;
+  settingsOpen = true;
+  if (origin === 'title') startScreen.hidden = true;
+  else pauseScreen.hidden = true;
+  updateSettingsUI();
+  settingsScreen.hidden = false;
+  settingsBackBtn.focus({ preventScroll: true });
+}
+
+function closeSettings() {
+  if (!settingsOpen) return;
+  settingsOpen = false;
+  settingsScreen.hidden = true;
+  if (settingsOrigin === 'pause') {
+    pauseScreen.hidden = false;
+    pauseSettingsBtn.focus({ preventScroll: true });
+  } else {
+    startScreen.hidden = false;
+    menuSettingsBtn.focus({ preventScroll: true });
+  }
+}
+
+function resetSettings() {
+  settings = { ...DEFAULT_SETTINGS };
+  applySettings();
+  persistSettings();
+}
+
 function showHint() {
   if (isTouchMode) return;
   hudHint.classList.remove('is-visible');
@@ -1741,6 +2022,23 @@ function blurActiveElement() {
    Game state transitions
    -------------------------------------------------------------------------- */
 
+function applyWorldLayout(seed) {
+  worldSeed = seed;
+  worldLayout = deriveWorldLayout(seed);
+  GRASS_FIELD.macroOffset = worldLayout.grassMacroOffset.slice();
+  GRASS_FIELD.midOffset = worldLayout.grassMidOffset.slice();
+  TREE_FOREST.macroOffset = worldLayout.forestMacroOffset.slice();
+  TREE_FOREST.midOffset = worldLayout.forestMidOffset.slice();
+  worldGrassSeeds = worldLayout.grassSeeds.slice();
+
+  activeTrees = [];
+  activeTreeCellX = NaN;
+  activeTreeCellZ = NaN;
+  treeInstancesDirty = true;
+  rebuildGrassLayers();
+  updateWorldLabels();
+}
+
 function resetWalk() {
   player.x = 0;
   player.z = 0;
@@ -1753,7 +2051,7 @@ function resetWalk() {
   player.grounded = true;
   player.bobPhase = 0;
   player.bobAmount = 0;
-  player.fov = BASE_FOV;
+  player.fov = settings.fov;
 
   walked = 0;
   playTime = 0;
@@ -1795,7 +2093,22 @@ function enterPlayingUI() {
 }
 
 function startGame() {
-  if (state !== 'title') return;
+  if (state !== 'title' || settingsOpen) return;
+  startScreen.hidden = true;
+  pauseScreen.hidden = true;
+  state = 'playing';
+  enterPlayingUI();
+  showHint();
+}
+
+function createNewWorld() {
+  if (state !== 'title' || settingsOpen) return;
+  let seed;
+  do {
+    seed = Math.floor(100000 + Math.random() * 900000);
+  } while (seed === worldSeed);
+  applyWorldLayout(seed);
+  persistWorld();
   resetWalk();
   startScreen.hidden = true;
   pauseScreen.hidden = true;
@@ -1804,15 +2117,27 @@ function startGame() {
   showHint();
 }
 
+function returnToMenu() {
+  if (state !== 'paused' || settingsOpen) return;
+  state = 'title';
+  resetInputs();
+  releasePointerLock();
+  pauseScreen.hidden = true;
+  startScreen.hidden = false;
+  setHudVisible(false);
+  syncTouchControls();
+  playBtn.focus({ preventScroll: true });
+}
+
 function resumeGame() {
-  if (state !== 'paused') return;
+  if (state !== 'paused' || settingsOpen) return;
   pauseScreen.hidden = true;
   state = 'playing';
   enterPlayingUI();
 }
 
 function pauseGame() {
-  if (state !== 'playing') return;
+  if (state !== 'playing' || settingsOpen) return;
   state = 'paused';
   resetInputs();
   releasePointerLock();
@@ -1824,7 +2149,7 @@ function pauseGame() {
 }
 
 function restartWalk() {
-  if (state !== 'paused') return;
+  if (state !== 'paused' || settingsOpen) return;
   resetWalk();
   pauseScreen.hidden = true;
   state = 'playing';
@@ -2005,7 +2330,14 @@ document.addEventListener('mousemove', (event) => {
 });
 
 window.addEventListener('keydown', (event) => {
+  if (event.code === 'Escape' && settingsOpen) {
+    event.preventDefault();
+    closeSettings();
+    return;
+  }
+
   if (event.code === 'Enter' || event.code === 'NumpadEnter') {
+    if (settingsOpen) return;
     if (state === 'title' || state === 'paused') {
       const onButton = event.target instanceof Element && event.target.closest('button');
       if (onButton) return; // let the focused button activate natively
@@ -2045,12 +2377,39 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden && state === 'playing') pauseGame();
 });
 
-startBtn.addEventListener('click', startGame);
+playBtn.addEventListener('click', startGame);
+newWorldBtn.addEventListener('click', createNewWorld);
+menuSettingsBtn.addEventListener('click', () => openSettings('title'));
+pauseSettingsBtn.addEventListener('click', () => openSettings('pause'));
+menuBtn.addEventListener('click', returnToMenu);
 resumeBtn.addEventListener('click', resumeGame);
 restartBtn.addEventListener('click', restartWalk);
+settingsBackBtn.addEventListener('click', closeSettings);
+settingsResetBtn.addEventListener('click', resetSettings);
 pauseBtn.addEventListener('click', (event) => {
   event.stopPropagation();
   pauseGame();
+});
+
+fovInput.addEventListener('input', () => {
+  settings.fov = clamp(Math.round(Number(fovInput.value) || DEFAULT_SETTINGS.fov), FOV_MIN, FOV_MAX);
+  player.fov = settings.fov;
+  fovValue.textContent = `${settings.fov}°`;
+  updateFovSliderFill();
+  persistSettings();
+});
+
+fpsSelect.addEventListener('change', () => {
+  settings.frameRate = Number(fpsSelect.value) || 0;
+  persistSettings();
+});
+
+qualitySelect.addEventListener('change', () => {
+  settings.quality = Object.prototype.hasOwnProperty.call(QUALITY_PRESETS, qualitySelect.value)
+    ? qualitySelect.value
+    : 'auto';
+  applySettings();
+  persistSettings();
 });
 
 /* --------------------------------------------------------------------------
@@ -2137,7 +2496,7 @@ function update(dt) {
   if (player.grounded) player.bobPhase += speed * dt * 1.95;
 
   // ---- Field of view ----
-  const fovTarget = BASE_FOV + (wantRun && hasInput ? SPRINT_FOV_BOOST : 0);
+  const fovTarget = settings.fov + (wantRun && hasInput ? SPRINT_FOV_BOOST : 0);
   player.fov += (fovTarget - player.fov) * (1 - Math.exp(-5.5 * dt));
 
   // ---- Clock, sky and HUD ----
@@ -2162,7 +2521,7 @@ function getCameraPose(now) {
       yaw: drift,
       pitch: START_PITCH + tilt,
       roll: 0,
-      fov: BASE_FOV,
+      fov: settings.fov,
     };
   }
 
@@ -2337,6 +2696,8 @@ function render(now) {
   gl.uniform1f(groundUniforms.uLodBias, lodBias);
   gl.uniform1f(groundUniforms.uFogDensity, fogDensity);
   gl.uniform1f(groundUniforms.uFogPower, FOG_POWER);
+  gl.uniform2f(groundUniforms.uGrassMacroOffset, GRASS_FIELD.macroOffset[0], GRASS_FIELD.macroOffset[1]);
+  gl.uniform2f(groundUniforms.uGrassMidOffset, GRASS_FIELD.midOffset[0], GRASS_FIELD.midOffset[1]);
 
   gl.drawElements(gl.TRIANGLES, groundMesh.indexCount, gl.UNSIGNED_SHORT, 0);
 
@@ -2356,8 +2717,8 @@ function render(now) {
     gl.uniform1f(treeUniforms.uTime, animTime);
     gl.uniform1f(treeUniforms.uWind, reduceMotion ? 0 : 1);
     gl.uniform2f(treeUniforms.uWindDir, WIND_DIRECTION[0], WIND_DIRECTION[1]);
-    gl.uniform1f(treeUniforms.uFadeStart, TREE_FADE_START);
-    gl.uniform1f(treeUniforms.uFadeEnd, TREE_FADE_END);
+    gl.uniform1f(treeUniforms.uFadeStart, currentPreset.treeFadeStart);
+    gl.uniform1f(treeUniforms.uFadeEnd, currentPreset.treeFadeEnd);
     gl.uniform1f(treeUniforms.uFogDensity, fogDensity);
     gl.uniform1f(treeUniforms.uFogPower, FOG_POWER);
     gl.uniform3f(treeUniforms.uHorizonCol, palette.horizon[0], palette.horizon[1], palette.horizon[2]);
@@ -2382,6 +2743,7 @@ function render(now) {
   gl.uniform3f(grassUniforms.uSceneLight, palette.scene[0], palette.scene[1], palette.scene[2]);
 
   for (const { layer, mesh } of grassLayers) {
+    if (!currentPreset.farGrass && layer.far) continue;
     gl.uniform1f(grassUniforms.uPeriod, mesh.period);
     gl.uniform1f(grassUniforms.uFadeStart, layer.fadeStart);
     gl.uniform1f(grassUniforms.uFadeEnd, layer.fadeEnd);
@@ -2398,7 +2760,9 @@ function render(now) {
 function resize() {
   viewWidth = Math.max(1, root.clientWidth);
   viewHeight = Math.max(1, root.clientHeight);
-  const dpr = Math.min(window.devicePixelRatio || 1, maxDevicePixelRatio);
+  let dpr = Math.min(window.devicePixelRatio || 1, currentPreset.pixelRatioCap);
+  // Software rasterisers stay at 1x or below even on high-DPI screens.
+  if (renderer && renderer.software) dpr = Math.min(dpr, 1);
   const width = Math.max(1, Math.round(viewWidth * dpr));
   const height = Math.max(1, Math.round(viewHeight * dpr));
 
@@ -2421,8 +2785,18 @@ if (window.visualViewport) {
 }
 
 let lastFrame = performance.now();
+let lastLimitedFrame = -Infinity;
 
 function frame(now) {
+  if (settings.frameRate > 0) {
+    const interval = 1000 / settings.frameRate;
+    if (Number.isFinite(lastLimitedFrame) && now - lastLimitedFrame < interval - 0.5) {
+      requestAnimationFrame(frame);
+      return;
+    }
+    lastLimitedFrame = now;
+  }
+
   const dt = Math.min(Math.max((now - lastFrame) / 1000, 0), 0.05);
   lastFrame = now;
 
@@ -2437,7 +2811,9 @@ function frame(now) {
    -------------------------------------------------------------------------- */
 
 buildCompass();
-resize();
+loadStoredState();
+applyWorldLayout(worldSeed);
+applySettings();
 resetWalk();
 setHudVisible(false);
 initRenderer();
