@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <meta name="theme-color" content="#101a17" />
+  <link rel="icon" href="data:," />
+  <title>ASHFALL — The Long Night</title>
+  <link rel="stylesheet" href="style.css" />
+  <script type="importmap">
+    {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}
+  </script>
+</head>
+<body>
+  <main id="game-shell">
+    <div id="game-root"></div>
+    <div class="vignette"></div>
+    <header id="topbar" class="hud hidden">
+      <div class="brand"><span class="brand-mark">✳</span><div><b>ASHFALL</b><small>THE LONG NIGHT</small></div></div>
+      <div class="world-info"><span class="sun-icon">◒</span><div><b id="clock">DAY 01 · 08:00</b><small id="weather">PINE RIDGE · CLEAR</small></div></div>
+      <button id="map-button" class="icon-btn" aria-label="Toggle map">⌖</button>
+      <button id="pause-button" class="icon-btn" aria-label="Pause">Ⅱ</button>
+    </header>
+    <section id="status" class="hud hidden">
+      <div class="status-card"><div class="player-label"><span class="status-dot"></span><span id="player-state">SURVIVOR</span></div>
+        <div class="meter"><span>♥</span><div class="meter-track"><i id="health-fill" class="health"></i></div><b id="health-num">100</b></div>
+        <div class="meter"><span>◉</span><div class="meter-track"><i id="stamina-fill" class="stamina"></i></div><b id="stamina-num">100</b></div>
+        <div class="needs"><div><span>⌁</span><i class="need-track"><b id="hunger-fill"></b></i><small>FOOD</small></div><div><span>◌</span><i class="need-track"><b id="thirst-fill"></b></i><small>WATER</small></div></div>
+      </div>
+      <div id="inventory" class="inventory"></div>
+    </section>
+    <div id="objective" class="hud hidden"><span class="objective-pin">✦</span><div><small>FIELD NOTE 01</small><b id="objective-text">Find a way to survive.</b></div></div>
+    <div id="compass" class="hud hidden"><span>N</span><div class="compass-line"></div><small id="coordinates">0 · 0</small></div>
+    <div id="minimap-wrap" class="hud hidden"><canvas id="minimap" width="160" height="160"></canvas><span class="map-label">PINE RIDGE</span></div>
+    <div id="toast" class="toast"></div>
+    <div id="prompt" class="prompt"></div>
+    <div id="crosshair" class="crosshair hidden"><i></i><i></i></div>
+    <div id="hotbar" class="hud hidden"></div>
+    <div id="touch-controls" class="hidden">
+      <div id="move-pad"><span class="pad-up">▲</span><span class="pad-left">◀</span><span class="pad-center">●</span><span class="pad-right">▶</span><span class="pad-down">▼</span></div>
+      <div class="touch-actions"><button data-action="attack">HIT</button><button data-action="interact">USE</button><button data-action="run">RUN</button></div>
+    </div>
+    <section id="overlay" class="overlay">
+      <div class="menu-card">
+        <div class="eyebrow"><span></span> A SURVIVAL JOURNEY <span></span></div>
+        <h1>ASH<span>FALL</span></h1>
+        <p class="subtitle">THE LONG NIGHT</p>
+        <div class="menu-rule"></div>
+        <p class="intro">The radio went quiet three days ago.<br/>The forest did not.</p>
+        <button id="start-button" class="primary-button"><span>▶</span> BEGIN YOUR STORY</button>
+        <div class="menu-footer"><span>✦ &nbsp; PINE RIDGE WILDERNESS</span><span>BUILD 01.04</span></div>
+      </div>
+      <div class="controls-note"><span>W A S D</span> MOVE <i>·</i> <span>SHIFT</span> SPRINT <i>·</i> <span>E</span> INTERACT <i>·</i> <span>CLICK</span> ATTACK</div>
+    </section>
+    <section id="pause-screen" class="overlay hidden"><div class="menu-card pause-card"><div class="eyebrow"><span></span> TAKE A BREATH <span></span></div><h2>PAUSED</h2><p class="intro">The wilderness can wait.</p><button id="resume-button" class="primary-button">RESUME SURVIVAL</button><button id="restart-button" class="secondary-button">START A NEW DAY</button></div></section>
+    <section id="craft-panel" class="side-panel hidden"><button class="panel-close" id="close-craft">×</button><div class="eyebrow">FIELD CRAFT</div><h2>Make it count.</h2><p>Use what you find. Every scrap matters.</p><div id="recipes"></div></section>
+    <button id="craft-button" class="craft-button hud hidden"><span>⚒</span> CRAFT <kbd>C</kbd></button>
+    <div id="game-over" class="overlay hidden"><div class="menu-card"><div class="eyebrow"><span></span> THE FOREST CLAIMS ANOTHER <span></span></div><h2>LOST TO THE NIGHT</h2><p class="intro" id="death-message">Your story ends here.</p><button id="try-again" class="primary-button">TRY AGAIN</button></div></div>
+  </main>
+  <script type="module" src="game.js"></script>
+</body>
+</html>
