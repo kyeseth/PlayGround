@@ -1,7 +1,8 @@
 /* ==========================================================================
    Flat. — a barebone first-person walk
-   No libraries. WebGL 2 draws an endless flat forest floor (one ray-cast
-   ground pass) with instanced 3D grass tufts scattered across it.
+   No libraries. WebGL 2 draws an endless gently rolling forest floor with
+   instanced 3D grass tufts and scattered spruce trees rooted in a shared
+   analytic height field.
    ========================================================================== */
 
 const byId = (id) => document.getElementById(id);
@@ -76,9 +77,11 @@ const SUN_HORIZON = (() => {
   return [SUN_DIR[0] / length, 0, SUN_DIR[2] / length];
 })();
 
-// Sky palette shared by the ground shader and the grass haze.
+// Sky palette shared by the sky, ground, grass and tree shaders.
 const HORIZON_COLOR = [0.867, 0.914, 0.874];
 const SUN_TINT = [1.0, 0.85, 0.6];
+const ZENITH_COLOR = [0.192, 0.431, 0.639];
+const SUN_DISC_COLOR = [1.0, 0.92, 0.70];
 
 // Ground texture & distance haze.
 const GROUND_TEXTURE_URL = 'textures/ground.png';
@@ -87,6 +90,63 @@ const FOG_DENSITY = 0.0078;
 const FOG_POWER = 1.35;
 const NEAR_CLIP = 0.06;
 const FAR_CLIP = 520;
+
+// Gentle rolling terrain: two long swells plus a small ripple (about ±1.7 m).
+// The same formula is used by the ground mesh, grass, trees and the camera,
+// so everything stays rooted to the ground.
+const TERRAIN = {
+  a1: 1.05, f1: 0.048, p1: 0.7, q1: -0.35,
+  a2: 0.5, f2: 0.092, p2: 1.9, dx2: 0.8, dz2: 0.6,
+  a3: 0.22, f3: 0.165, p3: 0.3, dx3: 0.5, dz3: -0.866,
+};
+
+function terrainHeight(x, z) {
+  const t = TERRAIN;
+  return (
+    t.a1 * Math.sin(x * t.f1 + t.p1) * Math.cos(z * t.f1 + t.q1) +
+    t.a2 * Math.sin((x * t.dx2 + z * t.dz2) * t.f2 + t.p2) +
+    t.a3 * Math.sin((x * t.dx3 + z * t.dz3) * t.f3 + t.p3)
+  );
+}
+
+function terrainGradient(x, z) {
+  const t = TERRAIN;
+  const cos1 = Math.cos(x * t.f1 + t.p1);
+  const sin1 = Math.sin(x * t.f1 + t.p1);
+  const cosZ = Math.cos(z * t.f1 + t.q1);
+  const sinZ = Math.sin(z * t.f1 + t.q1);
+  const phase2 = (x * t.dx2 + z * t.dz2) * t.f2 + t.p2;
+  const phase3 = (x * t.dx3 + z * t.dz3) * t.f3 + t.p3;
+  const cos2 = Math.cos(phase2) * t.a2 * t.f2;
+  const cos3 = Math.cos(phase3) * t.a3 * t.f3;
+  return [
+    t.a1 * cos1 * t.f1 * cosZ + cos2 * t.dx2 + cos3 * t.dx3,
+    -t.a1 * sin1 * t.f1 * sinZ + cos2 * t.dz2 + cos3 * t.dz3,
+  ];
+}
+
+const glslNumber = (value) => Number(value).toFixed(6);
+
+const TERRAIN_GLSL = `
+float terrainHeight(vec2 p) {
+  return ${glslNumber(TERRAIN.a1)} * sin(p.x * ${glslNumber(TERRAIN.f1)} + ${glslNumber(TERRAIN.p1)}) * cos(p.y * ${glslNumber(TERRAIN.f1)} + ${glslNumber(TERRAIN.q1)})
+    + ${glslNumber(TERRAIN.a2)} * sin((p.x * ${glslNumber(TERRAIN.dx2)} + p.y * ${glslNumber(TERRAIN.dz2)}) * ${glslNumber(TERRAIN.f2)} + ${glslNumber(TERRAIN.p2)})
+    + ${glslNumber(TERRAIN.a3)} * sin((p.x * ${glslNumber(TERRAIN.dx3)} + p.y * ${glslNumber(TERRAIN.dz3)}) * ${glslNumber(TERRAIN.f3)} + ${glslNumber(TERRAIN.p3)});
+}
+
+vec2 terrainGradient(vec2 p) {
+  float c1 = cos(p.x * ${glslNumber(TERRAIN.f1)} + ${glslNumber(TERRAIN.p1)});
+  float s1 = sin(p.x * ${glslNumber(TERRAIN.f1)} + ${glslNumber(TERRAIN.p1)});
+  float cz = cos(p.y * ${glslNumber(TERRAIN.f1)} + ${glslNumber(TERRAIN.q1)});
+  float sz = sin(p.y * ${glslNumber(TERRAIN.f1)} + ${glslNumber(TERRAIN.q1)});
+  float c2 = cos((p.x * ${glslNumber(TERRAIN.dx2)} + p.y * ${glslNumber(TERRAIN.dz2)}) * ${glslNumber(TERRAIN.f2)} + ${glslNumber(TERRAIN.p2)}) * ${glslNumber(TERRAIN.a2 * TERRAIN.f2)};
+  float c3 = cos((p.x * ${glslNumber(TERRAIN.dx3)} + p.y * ${glslNumber(TERRAIN.dz3)}) * ${glslNumber(TERRAIN.f3)} + ${glslNumber(TERRAIN.p3)}) * ${glslNumber(TERRAIN.a3 * TERRAIN.f3)};
+  return vec2(
+    ${glslNumber(TERRAIN.a1)} * c1 * ${glslNumber(TERRAIN.f1)} * cz + c2 * ${glslNumber(TERRAIN.dx2)} + c3 * ${glslNumber(TERRAIN.dx3)},
+    -${glslNumber(TERRAIN.a1)} * s1 * ${glslNumber(TERRAIN.f1)} * sz + c2 * ${glslNumber(TERRAIN.dz2)} + c3 * ${glslNumber(TERRAIN.dz3)}
+  );
+}
+`;
 
 // Grass layers. Each layer is a tile of tufts, built once at start-up and
 // repeated in whole periods around the camera by the vertex shader. Every
@@ -131,6 +191,29 @@ const GRASS_FIELD = {
   midOffset: [26.3, 34.9],
 };
 
+// Spruce forest: deterministic world-anchored cells holding at most one tree.
+// Only the cells around the camera are kept active, and distant trees fade
+// completely into the haze before their cell is dropped.
+const TREE_CELL_SIZE = 18;
+const TREE_FADE_START = 124;
+const TREE_FADE_END = 176;
+const TREE_SEED = 1033;
+const TREE_FOREST = {
+  macroFreq: 0.036,
+  midFreq: 0.09,
+  macroWeight: 0.68,
+  macroOffset: [0.0, 2.1],
+  midOffset: [0.0, 0.0],
+  groveStart: 0.36,
+  groveEnd: 0.54,
+  baseChance: 0.05,
+  groveChance: 0.85,
+  clearStart: 6.8,
+  clearEnd: 10.5,
+  sunKeep: 0.25,
+};
+const SUN_AZIMUTH = Math.atan2(SUN_DIR[0], -SUN_DIR[2]);
+
 const WIND_DIRECTION = (() => {
   const x = 0.83;
   const z = 0.56;
@@ -142,7 +225,7 @@ const WIND_DIRECTION = (() => {
    Shaders
    -------------------------------------------------------------------------- */
 
-const GROUND_VERTEX_SHADER = `#version 300 es
+const SKY_VERTEX_SHADER = `#version 300 es
 in vec2 aPos;
 out vec2 vNdc;
 
@@ -152,13 +235,12 @@ void main() {
 }
 `;
 
-const GROUND_FRAGMENT_SHADER = `#version 300 es
+const SKY_FRAGMENT_SHADER = `#version 300 es
 precision highp float;
 
 in vec2 vNdc;
 out vec4 outColor;
 
-uniform vec3 uCamPos;
 uniform vec3 uCamRight;
 uniform vec3 uCamUp;
 uniform vec3 uCamForward;
@@ -166,7 +248,91 @@ uniform vec3 uSunDir;
 uniform vec3 uSunHorizon;
 uniform float uTanHalfFov;
 uniform float uAspect;
+
+float hash21(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+void main() {
+  vec3 rd = normalize(
+    uCamForward
+    + uCamRight * (vNdc.x * uAspect * uTanHalfFov)
+    + uCamUp * (vNdc.y * uTanHalfFov)
+  );
+
+  vec3 zenith = vec3(${ZENITH_COLOR.map(glslNumber).join(', ')});
+  vec3 horizon = vec3(${HORIZON_COLOR.map(glslNumber).join(', ')});
+  vec3 sunTint = vec3(${SUN_TINT.map(glslNumber).join(', ')});
+
+  // The haze at the horizon is shared by ground and sky, so they meet seamlessly.
+  vec3 rdFlat = normalize(vec3(rd.x, 0.0, rd.z) + vec3(0.0, 0.0, 1e-6));
+  float sdH = max(dot(rdFlat, uSunHorizon), 0.0);
+  float horizonGlow = pow(sdH, 64.0) * 0.08 + pow(sdH, 10.0) * 0.05;
+  vec3 horizonCol = horizon + sunTint * horizonGlow;
+
+  float h = clamp(rd.y, 0.0, 1.0);
+  float grad = 1.0 - pow(1.0 - h, 2.35);
+  vec3 sky = mix(horizonCol, zenith, grad);
+
+  // Soft halo hugging the sun; fades to zero right at the horizon.
+  float sd = max(dot(rd, uSunDir), 0.0001);
+  float above = smoothstep(0.0, 0.05, rd.y);
+  float glow = (pow(sd, 1200.0) * 0.25 + pow(sd, 200.0) * 0.08 + pow(sd, 32.0) * 0.05) * above;
+  sky += sunTint * glow;
+
+  // Small, bright sun disc.
+  float disc = smoothstep(0.99958, 0.99980, sd);
+  sky = mix(sky, vec3(${SUN_DISC_COLOR.map(glslNumber).join(', ')}), disc);
+  sky += sunTint * pow(sd, 2400.0) * 0.2;
+
+  vec3 col = clamp(sky, 0.0, 1.0);
+  // A whisper of dithering keeps the sky gradient free of banding.
+  float dither = (hash21(gl_FragCoord.xy) - 0.5) / 255.0;
+  outColor = vec4(col + dither, 1.0);
+}
+`;
+
+/* --------------------------------------------------------------------------
+   Ground shaders — a camera-centred terrain mesh raised by the shared height
+   field. Vertex positions and normals come from TERRAIN_GLSL, so the surface
+   is smooth and the grass, trees and rocks can root in it exactly.
+   -------------------------------------------------------------------------- */
+
+const GROUND_VERTEX_SHADER = `#version 300 es
+precision highp float;
+
+in vec2 aOffset;
 uniform mat4 uViewProj;
+uniform vec3 uCamPos;
+
+${TERRAIN_GLSL}
+
+out vec3 vWorld;
+out vec3 vNormal;
+
+void main() {
+  vec2 xz = uCamPos.xz + aOffset;
+  float h = terrainHeight(xz);
+  vec3 world = vec3(xz.x, h, xz.y);
+  vWorld = world;
+  vec2 g = terrainGradient(xz);
+  vNormal = normalize(vec3(-g.x, 1.0, -g.y));
+  gl_Position = uViewProj * vec4(world, 1.0);
+}
+`;
+
+const GROUND_FRAGMENT_SHADER = `#version 300 es
+precision highp float;
+
+in vec3 vWorld;
+in vec3 vNormal;
+out vec4 outColor;
+
+uniform vec3 uCamPos;
+uniform vec3 uSunDir;
+uniform vec3 uSunHorizon;
 uniform sampler2D uGround;
 uniform float uTile;
 uniform float uLodBias;
@@ -188,75 +354,58 @@ float vnoise(vec2 p) {
 }
 
 void main() {
-  // Camera ray for this pixel.
-  vec3 rd = normalize(
-    uCamForward
-    + uCamRight * (vNdc.x * uAspect * uTanHalfFov)
-    + uCamUp * (vNdc.y * uTanHalfFov)
-  );
+  vec2 p = vWorld.xz;
+  float dist = distance(vWorld, uCamPos);
 
-  // Palette: warm ivory, deep sea-green, pale horizon haze, soft sun.
-  vec3 zenith = vec3(0.192, 0.431, 0.639);
-  vec3 horizon = vec3(0.867, 0.914, 0.874);
-  vec3 sunTint = vec3(1.0, 0.85, 0.60);
+  // Shared grass clump field: lush mossy patches under thick tufts, worn warm
+  // soil where the meadow is bare. Used here so ground and tufts agree.
+  float grassMacro = vnoise(p * ${glslNumber(GRASS_FIELD.macroFreq)} + vec2(${glslNumber(GRASS_FIELD.macroOffset[0])}, ${glslNumber(GRASS_FIELD.macroOffset[1])}));
+  float grassMid = vnoise(p * ${glslNumber(GRASS_FIELD.midFreq)} + vec2(${glslNumber(GRASS_FIELD.midOffset[0])}, ${glslNumber(GRASS_FIELD.midOffset[1])}));
+  float fieldVal = grassMacro * ${glslNumber(GRASS_FIELD.macroWeight)} + grassMid * ${glslNumber(1 - GRASS_FIELD.macroWeight)};
+  float lush = smoothstep(0.3, 0.58, fieldVal);
+  float dry = smoothstep(0.58, 0.34, grassMacro);
 
-  // The haze at the horizon is shared by ground and sky, so they meet seamlessly.
-  vec3 rdFlat = normalize(vec3(rd.x, 0.0, rd.z) + vec3(0.0, 0.0, 1e-6));
+  // Forest floor: dirt, fallen leaves, gravel and sticks. The fine texture
+  // fades into its broad mip far away so grazing angles stay clean and calm.
+  float detail = 1.0 - smoothstep(18.0, 110.0, dist);
+  vec3 fine = texture(uGround, p / uTile, uLodBias).rgb;
+  vec3 broad = texture(uGround, p / uTile, 5.5).rgb;
+  vec3 ground = mix(broad, fine, detail);
+
+  // Broad soil drifts and small patchiness break up the repeating tile.
+  float drift = grassMid;
+  float patches = vnoise(p * 0.17 + vec2(11.3, 4.7));
+  ground *= 0.9 + patches * 0.2;
+  ground *= mix(vec3(1.04, 1.0, 0.94), vec3(0.97, 1.0, 0.97), drift);
+
+  // Moss and short turf between the modelled blades, so the far meadow reads
+  // as living ground instead of plain dirt after the tufts fade out.
+  vec3 mossCol = mix(vec3(0.26, 0.36, 0.15), vec3(0.40, 0.47, 0.20), patches);
+  float mossMix = lush * (0.52 + 0.24 * smoothstep(12.0, 70.0, dist));
+  ground = mix(ground, ground * 0.58 + mossCol * 0.46, mossMix);
+  // Worn, dry earth on the bare patches.
+  ground = mix(ground, ground * vec3(1.1, 0.99, 0.85), dry * 0.26);
+
+  // Gentle daylight lift so the floor sits well under the pale sky.
+  ground = ground * 1.08 + vec3(0.012, 0.012, 0.006);
+
+  // Slope light reveals the swells: sunny faces warm and bright, lee slopes
+  // cool and dusky, with hollows a little damper than the crowns.
+  vec3 n = normalize(vNormal);
+  float relief = clamp((dot(n, uSunDir) - uSunDir.y) * 3.2, -0.55, 0.55);
+  ground *= 1.0 + relief * 0.5;
+  ground *= mix(vec3(0.9, 0.95, 1.04), vec3(1.09, 1.04, 0.93), clamp(relief * 1.5 + 0.5, 0.0, 1.0));
+  float hollow = smoothstep(-1.2, 1.1, vWorld.y);
+  ground *= mix(0.86, 1.05, hollow);
+
+  // Distance haze swallows the meadow at the horizon.
+  float fog = 1.0 - exp(-pow(dist * uFogDensity, uFogPower));
+  vec3 rdFlat = normalize(vec3(p.x - uCamPos.x, 0.0, p.y - uCamPos.z) + vec3(1e-6, 0.0, 0.0));
   float sdH = max(dot(rdFlat, uSunHorizon), 0.0);
-  float horizonGlow = pow(sdH, 64.0) * 0.08 + pow(sdH, 10.0) * 0.05;
-  vec3 horizonCol = horizon + sunTint * horizonGlow;
+  float glow = pow(sdH, 64.0) * 0.08 + pow(sdH, 10.0) * 0.05;
+  vec3 horizonCol = vec3(${HORIZON_COLOR.map(glslNumber).join(', ')}) + vec3(${SUN_TINT.map(glslNumber).join(', ')}) * glow;
+  vec3 col = clamp(mix(ground, horizonCol, fog), 0.0, 1.0);
 
-  float sd = max(dot(rd, uSunDir), 0.0001);
-  vec3 col;
-
-  if (rd.y < -0.00001) {
-    // Infinite flat plane at y = 0.
-    float t = -uCamPos.y / rd.y;
-    // Sampling is clamped far out where the haze is fully opaque anyway.
-    vec2 p = uCamPos.xz + rd.xz * min(t, 420.0);
-
-    // Forest floor: dirt, fallen leaves, gravel and sticks. Without hardware
-    // anisotropic filtering a negative LOD bias keeps the mid-ground crisp.
-    vec3 ground = texture(uGround, p / uTile, uLodBias).rgb;
-
-    // Slow colour drifts keep the tiled floor from looking stamped down.
-    float drift = vnoise(p * 0.062 + vec2(3.7, 1.9));
-    ground *= 1.0 + (drift - 0.5) * 0.34;
-    ground *= mix(vec3(1.04, 1.01, 0.95), vec3(0.96, 0.99, 0.98), smoothstep(0.25, 0.75, drift));
-    // Gentle daylight lift so the floor sits well under the pale sky.
-    ground = ground * 1.1 + vec3(0.014, 0.013, 0.006);
-
-    // Distance haze swallows the plane at the horizon.
-    float fog = 1.0 - exp(-pow(t * uFogDensity, uFogPower));
-    col = mix(ground, horizonCol, fog);
-
-    // Feed the true ground depth to the depth buffer so grass can root in it.
-    vec3 worldPos = vec3(uCamPos.x + rd.x * t, 0.0, uCamPos.z + rd.z * t);
-    vec4 clip = uViewProj * vec4(worldPos, 1.0);
-    gl_FragDepth = clamp(clip.z / clip.w * 0.5 + 0.5, 0.0, 1.0);
-  } else {
-    // Clear sky gradient.
-    float h = clamp(rd.y, 0.0, 1.0);
-    float grad = 1.0 - pow(1.0 - h, 2.35);
-    vec3 sky = mix(horizonCol, zenith, grad);
-
-    // Soft halo hugging the sun; fades to zero right at the horizon.
-    float above = smoothstep(0.0, 0.05, rd.y);
-    float glow = (pow(sd, 1200.0) * 0.25 + pow(sd, 200.0) * 0.08 + pow(sd, 32.0) * 0.05) * above;
-    sky += sunTint * glow;
-
-    // Small, bright sun disc.
-    float disc = smoothstep(0.99958, 0.99980, sd);
-    sky = mix(sky, vec3(1.0, 0.92, 0.70), disc);
-    sky += sunTint * pow(sd, 2400.0) * 0.2;
-
-    col = sky;
-    gl_FragDepth = 1.0;
-  }
-
-  col = clamp(col, 0.0, 1.0);
-
-  // A whisper of dithering keeps the sky gradient free of banding.
   float dither = (hash21(gl_FragCoord.xy) - 0.5) / 255.0;
   outColor = vec4(col + dither, 1.0);
 }
@@ -294,6 +443,8 @@ out vec3 vColor;
 out vec3 vFogColor;
 out float vFog;
 
+${TERRAIN_GLSL}
+
 void main() {
   // Repeat the prebuilt grass tile in whole periods around the camera. A
   // clump only jumps to its next copy past uFadeEnd, where it is invisible.
@@ -305,6 +456,9 @@ void main() {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
   }
+
+  // Root every tuft in the rolling terrain.
+  float groundY = terrainHeight(wrappedBase);
 
   float heading = aParams.x;
   float lean = aParams.y;
@@ -347,7 +501,7 @@ void main() {
   vec2 sideDir = vec2(-leanDir.y, leanDir.x);
   vec2 xz = wrappedBase + leanDir * bendX + sideDir * (side * halfW) + windXZ;
 
-  vec3 worldPos = vec3(xz.x, y, xz.y);
+  vec3 worldPos = vec3(xz.x, groundY + y, xz.y);
   gl_Position = uViewProj * vec4(worldPos, 1.0);
 
   // Shading: darker roots, brighter tips, a warm lift on blades leaning sunward.
@@ -386,6 +540,122 @@ float hash21(vec2 p) {
 void main() {
   vec3 col = mix(vColor, vFogColor, vFog);
   col = clamp(col, 0.0, 1.0);
+  float dither = (hash21(gl_FragCoord.xy) - 0.5) / 255.0;
+  outColor = vec4(col + dither, 1.0);
+}
+`;
+
+/* --------------------------------------------------------------------------
+   Spruce shaders — instanced tree mesh with a soft double-sided lit canopy.
+   Instance attributes: position (x, ground height, z) and
+   (height scale, width scale, rotation, tint bias).
+   -------------------------------------------------------------------------- */
+
+const TREE_VERTEX_SHADER = `#version 300 es
+precision highp float;
+
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec4 aColor; // rgb + foliage mask (alpha)
+layout(location = 3) in vec3 aInstancePos;
+layout(location = 4) in vec4 aInstance; // height scale, width scale, rotation, tint bias
+
+uniform mat4 uViewProj;
+uniform vec3 uCamPos;
+uniform vec3 uSunHorizon;
+uniform float uTime;
+uniform float uWind;
+uniform vec2 uWindDir;
+uniform float uFadeStart;
+uniform float uFadeEnd;
+uniform float uFogDensity;
+uniform float uFogPower;
+uniform vec3 uHorizonCol;
+uniform vec3 uSunTint;
+
+out vec3 vNormal;
+out vec3 vColor;
+out vec3 vWorld;
+out vec3 vFogColor;
+out float vFog;
+
+void main() {
+  float scale = aInstance.x;
+  float widthScale = aInstance.y;
+  float rot = aInstance.z;
+  float tintBias = aInstance.w;
+  float c = cos(rot), s = sin(rot);
+
+  vec3 local = vec3(aPos.x * widthScale, aPos.y, aPos.z * widthScale) * scale;
+  vec3 rotated = vec3(local.x * c - local.z * s, local.y, local.x * s + local.z * c);
+  vec3 world = aInstancePos + rotated;
+
+  // Gentle sway of the upper crown.
+  float phase = aInstancePos.x * 0.37 + aInstancePos.z * 0.29;
+  float gust = sin(uTime * 0.62 + phase) * 0.65 + sin(uTime * 1.15 + phase * 1.7) * 0.35;
+  float swayAmt = pow(max(aPos.y, 0.0), 2.0) * scale * 0.035 * uWind;
+  world.xz += uWindDir * (gust * swayAmt);
+  world.xz += vec2(-uWindDir.y, uWindDir.x) * (sin(uTime * 0.9 + phase * 1.3) * 0.35 * swayAmt);
+
+  gl_Position = uViewProj * vec4(world, 1.0);
+
+  vNormal = vec3(aNormal.x * c - aNormal.z * s, aNormal.y, aNormal.x * s + aNormal.z * c);
+  vWorld = world;
+
+  // Per-tree foliage tint: cool blue-green through warm olive.
+  vec3 cool = vec3(0.88, 1.0, 1.04);
+  vec3 warm = vec3(1.14, 1.03, 0.82);
+  vec3 foliageTint = mix(cool, warm, tintBias * 0.5 + 0.5);
+  foliageTint *= 0.92 + 0.16 * fract(tintBias * 7.31 + 0.5);
+  vec3 tint = mix(vec3(1.0), foliageTint, aColor.a);
+  vColor = aColor.rgb * tint;
+
+  // Haze, with an extra fade at the edge of the generated forest.
+  vec2 toTree = world.xz - uCamPos.xz;
+  float dist = length(toTree);
+  float fog = 1.0 - exp(-pow(dist * uFogDensity, uFogPower));
+  fog = max(fog, smoothstep(uFadeStart, uFadeEnd, dist));
+  vec2 hd = normalize(toTree + vec2(1e-5));
+  float sdH = max(dot(hd, normalize(uSunHorizon.xz + vec2(1e-5))), 0.0);
+  float glow = pow(sdH, 64.0) * 0.08 + pow(sdH, 10.0) * 0.05;
+  vFog = clamp(fog, 0.0, 1.0);
+  vFogColor = uHorizonCol + uSunTint * glow;
+}
+`;
+
+const TREE_FRAGMENT_SHADER = `#version 300 es
+precision highp float;
+
+in vec3 vNormal;
+in vec3 vColor;
+in vec3 vWorld;
+in vec3 vFogColor;
+in float vFog;
+
+uniform vec3 uCamPos;
+uniform vec3 uSunDir;
+out vec4 outColor;
+
+float hash21(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+void main() {
+  vec3 n = normalize(vNormal);
+  // Soft two-sided lighting: flip the normal toward the viewer so the
+  // undersides of drooping boughs stay visible and shaded.
+  if (dot(n, normalize(uCamPos - vWorld)) < 0.0) n = -n;
+
+  float ndl = max(dot(n, uSunDir), 0.0);
+  float sky = n.y * 0.5 + 0.5;
+  float key = ndl * 0.74 + 0.12;
+  float fill = 0.4 + 0.22 * sky;
+  vec3 lit = vColor * (key * vec3(1.1, 1.03, 0.88) + fill * vec3(0.86, 0.94, 1.0));
+  lit += vColor * vec3(0.1, 0.09, 0.05) * pow(ndl, 2.0);
+
+  vec3 col = clamp(mix(lit, vFogColor, vFog), 0.0, 1.0);
   float dither = (hash21(gl_FragCoord.xy) - 0.5) / 255.0;
   outColor = vec4(col + dither, 1.0);
 }
@@ -637,6 +907,365 @@ function createGrassMesh(gl, layer) {
   return { vao, indexCount: indices.length, instances, period };
 }
 
+/* --------------------------------------------------------------------------
+   Spruce forest scatter (deterministic, world-anchored cells)
+   -------------------------------------------------------------------------- */
+
+let activeTrees = [];
+let activeTreeCellX = NaN;
+let activeTreeCellZ = NaN;
+let treeInstancesDirty = true;
+
+function treeCellHash(cx, cz, salt) {
+  return hash2(
+    cx * 1.913 + salt * 37.17 + 13.3 + TREE_SEED * 0.731,
+    cz * 1.913 - salt * 91.31 - 7.9 + TREE_SEED * 1.237,
+  );
+}
+
+function sampleForestField(x, z) {
+  const f = TREE_FOREST;
+  const macro = valueNoise(x * f.macroFreq + f.macroOffset[0], z * f.macroFreq + f.macroOffset[1]);
+  const mid = valueNoise(x * f.midFreq + f.midOffset[0], z * f.midFreq + f.midOffset[1]);
+  return macro * f.macroWeight + mid * (1 - f.macroWeight);
+}
+
+function treeForCell(cx, cz) {
+  const x = (cx + 0.18 + 0.64 * treeCellHash(cx, cz, 1)) * TREE_CELL_SIZE;
+  const z = (cz + 0.18 + 0.64 * treeCellHash(cx, cz, 2)) * TREE_CELL_SIZE;
+  const dist = Math.hypot(x, z);
+  // A small clearing at the centre, and a clear first few steps ahead.
+  if (dist < 7.0) return null;
+  if (Math.abs(x) < 2.4 && z < 0 && z > -17) return null;
+
+  const f = TREE_FOREST;
+  const grove = smoothstepRange(f.groveStart, f.groveEnd, sampleForestField(x, z));
+  const origin = smoothstepRange(f.clearStart, f.clearEnd, dist);
+  // Leave the low sun a little window, but let the forest close in around it.
+  let sun = 1;
+  if (dist < 58) {
+    const delta = Math.abs(Math.atan2(x, -z) - SUN_AZIMUTH);
+    if (delta < 0.4) sun = Math.min(1, Math.max(f.sunKeep, smoothstepRange(0.1, 0.4, delta)));
+  }
+  const chance = clamp((f.baseChance + f.groveChance * grove) * origin * sun, 0, 0.95);
+  if (treeCellHash(cx, cz, 3) > chance) return null;
+
+  const sizeR = treeCellHash(cx, cz, 4);
+  const sapling = treeCellHash(cx, cz, 5) < 0.16;
+  let height = sapling ? 2.2 + sizeR * 2.2 : 7.2 + sizeR * 5.2;
+  if (!sapling && treeCellHash(cx, cz, 6) > 0.9) {
+    height = 13.0 + treeCellHash(cx, cz, 7) * 2.0;
+  }
+  return {
+    x,
+    z,
+    y: terrainHeight(x, z),
+    height,
+    sapling,
+    width: 0.86 + treeCellHash(cx, cz, 8) * 0.3,
+    rotation: treeCellHash(cx, cz, 9) * Math.PI * 2,
+    tint: treeCellHash(cx, cz, 10) * 2 - 1,
+    radius: height * 0.032 + (sapling ? 0.16 : 0.24),
+  };
+}
+
+function ensureActiveTrees(camX, camZ) {
+  const cx = Math.floor(camX / TREE_CELL_SIZE);
+  const cz = Math.floor(camZ / TREE_CELL_SIZE);
+  if (cx === activeTreeCellX && cz === activeTreeCellZ) return;
+  activeTreeCellX = cx;
+  activeTreeCellZ = cz;
+
+  const range = Math.ceil((TREE_FADE_END + TREE_CELL_SIZE) / TREE_CELL_SIZE);
+  const maxDist = TREE_FADE_END + TREE_CELL_SIZE;
+  const trees = [];
+  for (let gz = cz - range; gz <= cz + range; gz++) {
+    for (let gx = cx - range; gx <= cx + range; gx++) {
+      const tree = treeForCell(gx, gz);
+      if (!tree) continue;
+      if (Math.hypot(tree.x - camX, tree.z - camZ) > maxDist) continue;
+      trees.push(tree);
+    }
+  }
+  activeTrees = trees;
+  treeInstancesDirty = true;
+}
+
+function resolveTreeCollisions() {
+  const PLAYER_RADIUS = 0.34;
+  for (let i = 0; i < activeTrees.length; i++) {
+    const tree = activeTrees[i];
+    const dx = player.x - tree.x;
+    const dz = player.z - tree.z;
+    const minDist = tree.radius + PLAYER_RADIUS;
+    const distSq = dx * dx + dz * dz;
+    if (distSq >= minDist * minDist) continue;
+    const dist = Math.sqrt(distSq);
+    if (dist > 1e-4) {
+      const push = (minDist - dist) / dist;
+      player.x += dx * push;
+      player.z += dz * push;
+      const nx = dx / dist;
+      const nz = dz / dist;
+      const into = player.vx * nx + player.vz * nz;
+      if (into < 0) {
+        player.vx -= into * nx;
+        player.vz -= into * nz;
+      }
+    } else {
+      player.x += minDist;
+    }
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Spruce geometry & ground mesh
+   -------------------------------------------------------------------------- */
+
+function buildSpruceGeometry() {
+  const positions = [];
+  const normals = [];
+  const colors = [];
+  const indices = [];
+  const mix = (a, b, t) => a + (b - a) * t;
+
+  const pushVertex = (x, y, z, nx, ny, nz, r, g, b, foliage) => {
+    positions.push(x, y, z);
+    normals.push(nx, ny, nz);
+    colors.push(r, g, b, foliage);
+    return positions.length / 3 - 1;
+  };
+
+  // Trunk: tapered six-sided stem with a slightly mossy base.
+  const trunkSides = 6;
+  const trunkRings = [
+    { y: -0.08, r: 0.036, moss: 0.42, tone: 0.82 },
+    { y: 0.09, r: 0.028, moss: 0.22, tone: 0.9 },
+    { y: 0.55, r: 0.018, moss: 0.04, tone: 1.0 },
+    { y: 0.93, r: 0.008, moss: 0.0, tone: 0.94 },
+  ];
+  const trunkIndex = [];
+  for (const ring of trunkRings) {
+    const row = [];
+    for (let j = 0; j < trunkSides; j++) {
+      const a = (j / trunkSides) * Math.PI * 2;
+      const cs = Math.cos(a), sn = Math.sin(a);
+      const brown = [0.27 * ring.tone, 0.2 * ring.tone, 0.14 * ring.tone];
+      const moss = [0.18, 0.24, 0.12];
+      row.push(pushVertex(
+        cs * ring.r, ring.y, sn * ring.r, cs, 0.18, sn,
+        mix(brown[0], moss[0], ring.moss),
+        mix(brown[1], moss[1], ring.moss),
+        mix(brown[2], moss[2], ring.moss),
+        0,
+      ));
+    }
+    trunkIndex.push(row);
+  }
+  for (let r = 0; r < trunkIndex.length - 1; r++) {
+    for (let j = 0; j < trunkSides; j++) {
+      const j2 = (j + 1) % trunkSides;
+      const a = trunkIndex[r][j], b = trunkIndex[r][j2];
+      const c = trunkIndex[r + 1][j], d = trunkIndex[r + 1][j2];
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  // Foliage: overlapping ruffled bough tiers tapering to a spire.
+  const tiers = 7;
+  const segs = 12;
+  const golden = 2.39996323;
+  const greenDeep = [0.065, 0.125, 0.072];
+  const greenMid = [0.105, 0.19, 0.096];
+  const greenTip = [0.205, 0.32, 0.148];
+  const greenNotch = [0.1, 0.18, 0.095];
+
+  for (let i = 0; i < tiers; i++) {
+    const t = i / (tiers - 1);
+    const apexY = 0.34 + 0.66 * t;
+    const drop = 0.205 - 0.095 * t;
+    const rimY = apexY - drop;
+    const radius = 0.215 * Math.pow(1 - t, 0.88) + 0.016;
+    const tierRot = i * golden + 0.4;
+    const fresh = 0.88 + 0.2 * t;
+    const rings = [[], [], []];
+
+    for (let j = 0; j < segs; j++) {
+      const ang = tierRot + (j / segs) * Math.PI * 2;
+      const cs = Math.cos(ang), sn = Math.sin(ang);
+      const tip = j % 2 === 0;
+      const j1 = hash2(i * 7.3 + 1.7, j * 3.9 + 0.5);
+      const j2 = hash2(i * 5.1 + 4.2, j * 2.3 + 8.1);
+      const lit = 0.86 + 0.28 * j1;
+
+      const rTop = radius * 0.13;
+      rings[0].push(pushVertex(
+        cs * rTop, apexY, sn * rTop, cs * 0.6, 0.9, sn * 0.6,
+        greenDeep[0] * fresh, greenDeep[1] * fresh, greenDeep[2] * fresh, 1,
+      ));
+
+      const rMid = radius * (tip ? 0.58 + 0.05 * j1 : 0.46 + 0.04 * j2);
+      const yMid = apexY - drop * (0.4 + 0.08 * j1);
+      const midTip = tip ? 0.16 : 0.0;
+      rings[1].push(pushVertex(
+        cs * rMid, yMid, sn * rMid, cs, 0.66, sn,
+        mix(greenMid[0], greenTip[0], midTip) * fresh * lit,
+        mix(greenMid[1], greenTip[1], midTip) * fresh * lit,
+        mix(greenMid[2], greenTip[2], midTip) * fresh * lit, 1,
+      ));
+
+      const rRim = radius * (tip ? 0.98 + 0.14 * j1 : 0.6 + 0.08 * j2);
+      const yRim = rimY + (tip ? -(drop * 0.1 + j2 * drop * 0.1) : drop * 0.06);
+      const base = tip ? greenTip : greenNotch;
+      const notchBlend = tip ? 0.0 : 0.35;
+      rings[2].push(pushVertex(
+        cs * rRim, yRim, sn * rRim, cs, tip ? 0.4 : 0.58, sn,
+        mix(base[0], greenNotch[0], notchBlend) * fresh * lit,
+        mix(base[1], greenNotch[1], notchBlend) * fresh * lit,
+        mix(base[2], greenNotch[2], notchBlend) * fresh * lit, 1,
+      ));
+    }
+
+    for (let j = 0; j < segs; j++) {
+      const j2 = (j + 1) % segs;
+      const top0 = rings[0][j], top1 = rings[0][j2];
+      const mid0 = rings[1][j], mid1 = rings[1][j2];
+      const rim0 = rings[2][j], rim1 = rings[2][j2];
+      indices.push(top0, mid0, top1, top1, mid0, mid1);
+      indices.push(mid0, rim0, mid1, mid1, rim0, rim1);
+    }
+  }
+
+  for (let i = 0; i < normals.length; i += 3) {
+    const len = Math.hypot(normals[i], normals[i + 1], normals[i + 2]) || 1;
+    normals[i] /= len;
+    normals[i + 1] /= len;
+    normals[i + 2] /= len;
+  }
+
+  return {
+    positions: new Float32Array(positions),
+    normals: new Float32Array(normals),
+    colors: new Float32Array(colors),
+    indices: new Uint16Array(indices),
+  };
+}
+
+function createTreeMesh(gl) {
+  const geometry = buildSpruceGeometry();
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+
+  const bindAttrib = (location, data, size) => {
+    const buffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(location);
+    gl.vertexAttribPointer(location, size, gl.FLOAT, false, 0, 0);
+  };
+  bindAttrib(0, geometry.positions, 3);
+  bindAttrib(1, geometry.normals, 3);
+  bindAttrib(2, geometry.colors, 4);
+
+  const indexBuffer = gl.createBuffer();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, geometry.indices, gl.STATIC_DRAW);
+
+  // Instance stream: position (vec3) + height, width, rotation, tint (vec4).
+  const instanceBuffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, instanceBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, 7 * 4, gl.DYNAMIC_DRAW);
+  gl.enableVertexAttribArray(3);
+  gl.vertexAttribPointer(3, 3, gl.FLOAT, false, 7 * 4, 0);
+  gl.vertexAttribDivisor(3, 1);
+  gl.enableVertexAttribArray(4);
+  gl.vertexAttribPointer(4, 4, gl.FLOAT, false, 7 * 4, 3 * 4);
+  gl.vertexAttribDivisor(4, 1);
+  gl.bindVertexArray(null);
+
+  return { vao, indexCount: geometry.indices.length, instanceBuffer, instanceCount: 0 };
+}
+
+function uploadTreeInstances(current) {
+  const { gl, treeMesh } = current;
+  const count = activeTrees.length;
+  const data = new Float32Array(Math.max(1, count) * 7);
+  for (let i = 0; i < count; i++) {
+    const tree = activeTrees[i];
+    const o = i * 7;
+    data[o] = tree.x;
+    data[o + 1] = tree.y;
+    data[o + 2] = tree.z;
+    data[o + 3] = tree.height;
+    data[o + 4] = tree.width;
+    data[o + 5] = tree.rotation;
+    data[o + 6] = tree.tint;
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER, treeMesh.instanceBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, null);
+  treeMesh.instanceCount = count;
+  treeInstancesDirty = false;
+}
+
+function createGroundMesh(gl, program) {
+  const positive = [];
+  const rings = [
+    { cells: 14, step: 1.5 },
+    { cells: 10, step: 4.5 },
+    { cells: 12, step: 12 },
+    { cells: 14, step: 28 },
+  ];
+  let distance = 0;
+  for (const ring of rings) {
+    for (let i = 0; i < ring.cells; i++) {
+      distance += ring.step;
+      positive.push(distance);
+    }
+  }
+  const coords = [];
+  for (let i = positive.length - 1; i >= 0; i--) coords.push(-positive[i]);
+  coords.push(0);
+  for (const value of positive) coords.push(value);
+
+  const n = coords.length;
+  const vertices = new Float32Array(n * n * 2);
+  for (let iz = 0; iz < n; iz++) {
+    for (let ix = 0; ix < n; ix++) {
+      const o = (iz * n + ix) * 2;
+      vertices[o] = coords[ix];
+      vertices[o + 1] = coords[iz];
+    }
+  }
+  const indices = new Uint16Array((n - 1) * (n - 1) * 6);
+  let k = 0;
+  for (let iz = 0; iz < n - 1; iz++) {
+    for (let ix = 0; ix < n - 1; ix++) {
+      const a = iz * n + ix;
+      const b = a + 1;
+      const c = a + n;
+      const d = c + 1;
+      indices[k++] = a; indices[k++] = c; indices[k++] = b;
+      indices[k++] = b; indices[k++] = c; indices[k++] = d;
+    }
+  }
+
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  const vbo = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+  const aOffset = gl.getAttribLocation(program, 'aOffset');
+  gl.enableVertexAttribArray(aOffset);
+  gl.vertexAttribPointer(aOffset, 2, gl.FLOAT, false, 0, 0);
+  const ibo = gl.createBuffer();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+  gl.bindVertexArray(null);
+
+  return { vao, indexCount: indices.length };
+}
+
 function createRenderer() {
   const gl = canvas.getContext('webgl2', {
     alpha: false,
@@ -648,35 +1277,46 @@ function createRenderer() {
   });
   if (!gl) throw new Error('WebGL 2 is not available.');
 
+  const skyProgram = createProgram(gl, SKY_VERTEX_SHADER, SKY_FRAGMENT_SHADER);
   const groundProgram = createProgram(gl, GROUND_VERTEX_SHADER, GROUND_FRAGMENT_SHADER);
   const grassProgram = createProgram(gl, GRASS_VERTEX_SHADER, GRASS_FRAGMENT_SHADER);
+  const treeProgram = createProgram(gl, TREE_VERTEX_SHADER, TREE_FRAGMENT_SHADER);
 
+  const skyUniforms = getUniforms(gl, skyProgram, [
+    'uCamRight', 'uCamUp', 'uCamForward', 'uSunDir', 'uSunHorizon',
+    'uTanHalfFov', 'uAspect',
+  ]);
   const groundUniforms = getUniforms(gl, groundProgram, [
-    'uCamPos', 'uCamRight', 'uCamUp', 'uCamForward',
-    'uSunDir', 'uSunHorizon', 'uTanHalfFov', 'uAspect',
-    'uViewProj', 'uGround', 'uTile', 'uLodBias', 'uFogDensity', 'uFogPower',
+    'uViewProj', 'uCamPos', 'uSunDir', 'uSunHorizon',
+    'uGround', 'uTile', 'uLodBias', 'uFogDensity', 'uFogPower',
   ]);
   const grassUniforms = getUniforms(gl, grassProgram, [
     'uViewProj', 'uCamPos', 'uSunHorizon', 'uTime', 'uPeriod',
     'uFadeStart', 'uFadeEnd', 'uWind', 'uWindDir',
     'uFogDensity', 'uFogPower', 'uHorizonCol', 'uSunTint',
   ]);
+  const treeUniforms = getUniforms(gl, treeProgram, [
+    'uViewProj', 'uCamPos', 'uSunDir', 'uSunHorizon', 'uTime', 'uWind', 'uWindDir',
+    'uFadeStart', 'uFadeEnd', 'uFogDensity', 'uFogPower', 'uHorizonCol', 'uSunTint',
+  ]);
 
-  // Fullscreen triangle for the ray-cast ground and sky.
-  const groundVao = gl.createVertexArray();
-  gl.bindVertexArray(groundVao);
-  const groundBuffer = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, groundBuffer);
+  // Fullscreen triangle for the sky.
+  const skyVao = gl.createVertexArray();
+  gl.bindVertexArray(skyVao);
+  const skyBuffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, skyBuffer);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-  const aPos = gl.getAttribLocation(groundProgram, 'aPos');
+  const aPos = gl.getAttribLocation(skyProgram, 'aPos');
   gl.enableVertexAttribArray(aPos);
   gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
   gl.bindVertexArray(null);
 
+  const groundMesh = createGroundMesh(gl, groundProgram);
   const grassLayers = GRASS_LAYERS.map((layer) => ({
     layer,
     mesh: createGrassMesh(gl, layer),
   }));
+  const treeMesh = createTreeMesh(gl);
 
   const software = isSoftwareRenderer(gl);
   if (software) maxDevicePixelRatio = 1;
@@ -689,14 +1329,16 @@ function createRenderer() {
   const lodBias = aniso ? 0 : -0.65;
 
   return {
-    gl, groundProgram, grassProgram, groundUniforms, grassUniforms,
-    groundVao, grassLayers, groundTexture, lodBias,
+    gl, skyProgram, groundProgram, grassProgram, treeProgram,
+    skyUniforms, groundUniforms, grassUniforms, treeUniforms,
+    skyVao, groundMesh, grassLayers, treeMesh, groundTexture, lodBias,
   };
 }
 
 function initRenderer() {
   try {
     renderer = createRenderer();
+    treeInstancesDirty = true;
     graphicsNote.hidden = true;
     resize();
   } catch (error) {
@@ -1223,6 +1865,12 @@ function update(dt) {
   player.x += player.vx * dt;
   player.z += player.vz * dt;
 
+  // Trunks are solid: slide around them instead of walking through.
+  if (state === 'playing') {
+    ensureActiveTrees(player.x, player.z);
+    resolveTreeCollisions();
+  }
+
   const speed = Math.hypot(player.vx, player.vz);
   walked += speed * dt;
 
@@ -1271,7 +1919,7 @@ function getCameraPose(now) {
     const tilt = reduceMotion ? 0 : Math.sin(t * 0.09 + 0.8) * 0.006;
     return {
       x: 0,
-      y: EYE_HEIGHT,
+      y: terrainHeight(0, 0) + EYE_HEIGHT,
       z: 0,
       yaw: drift,
       pitch: START_PITCH + tilt,
@@ -1288,7 +1936,7 @@ function getCameraPose(now) {
 
   return {
     x: player.x + cosYaw * bobLateral,
-    y: EYE_HEIGHT + player.jumpY + bobVertical,
+    y: terrainHeight(player.x, player.z) + EYE_HEIGHT + player.jumpY + bobVertical,
     z: player.z + sinYaw * bobLateral,
     yaw: player.yaw,
     pitch: player.pitch,
@@ -1345,8 +1993,9 @@ function render(now) {
   if (!renderer || contextLost) return;
 
   const {
-    gl, groundProgram, grassProgram, groundUniforms, grassUniforms,
-    groundVao, grassLayers, groundTexture, lodBias,
+    gl, skyProgram, groundProgram, grassProgram, treeProgram,
+    skyUniforms, groundUniforms, grassUniforms, treeUniforms,
+    skyVao, groundMesh, grassLayers, treeMesh, groundTexture, lodBias,
   } = renderer;
   const pose = getCameraPose(now);
 
@@ -1403,30 +2052,62 @@ function render(now) {
   gl.clearDepth(1.0);
   gl.clear(gl.DEPTH_BUFFER_BIT);
 
-  // ---- Pass 1: sky + infinite textured ground (writes real depth) ----
+  // ---- Pass 1: clear sky (no depth write, sits at the far plane) ----
+  gl.depthMask(false);
+  gl.useProgram(skyProgram);
+  gl.bindVertexArray(skyVao);
+  gl.uniform3f(skyUniforms.uCamRight, rightX, rightY, rightZ);
+  gl.uniform3f(skyUniforms.uCamUp, upX, upY, upZ);
+  gl.uniform3f(skyUniforms.uCamForward, forwardX, forwardY, forwardZ);
+  gl.uniform3f(skyUniforms.uSunDir, SUN_DIR[0], SUN_DIR[1], SUN_DIR[2]);
+  gl.uniform3f(skyUniforms.uSunHorizon, SUN_HORIZON[0], SUN_HORIZON[1], SUN_HORIZON[2]);
+  gl.uniform1f(skyUniforms.uTanHalfFov, tanHalfFov);
+  gl.uniform1f(skyUniforms.uAspect, aspect);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.depthMask(true);
+
+  // ---- Pass 2: rolling textured terrain around the camera ----
   gl.useProgram(groundProgram);
-  gl.bindVertexArray(groundVao);
+  gl.bindVertexArray(groundMesh.vao);
   gl.activeTexture(gl.TEXTURE0);
   gl.bindTexture(gl.TEXTURE_2D, groundTexture);
 
+  gl.uniformMatrix4fv(groundUniforms.uViewProj, false, viewProj);
   gl.uniform3f(groundUniforms.uCamPos, pose.x, pose.y, pose.z);
-  gl.uniform3f(groundUniforms.uCamRight, rightX, rightY, rightZ);
-  gl.uniform3f(groundUniforms.uCamUp, upX, upY, upZ);
-  gl.uniform3f(groundUniforms.uCamForward, forwardX, forwardY, forwardZ);
   gl.uniform3f(groundUniforms.uSunDir, SUN_DIR[0], SUN_DIR[1], SUN_DIR[2]);
   gl.uniform3f(groundUniforms.uSunHorizon, SUN_HORIZON[0], SUN_HORIZON[1], SUN_HORIZON[2]);
-  gl.uniform1f(groundUniforms.uTanHalfFov, tanHalfFov);
-  gl.uniform1f(groundUniforms.uAspect, aspect);
-  gl.uniformMatrix4fv(groundUniforms.uViewProj, false, viewProj);
   gl.uniform1i(groundUniforms.uGround, 0);
   gl.uniform1f(groundUniforms.uTile, GROUND_TILE_METERS);
   gl.uniform1f(groundUniforms.uLodBias, lodBias);
   gl.uniform1f(groundUniforms.uFogDensity, FOG_DENSITY);
   gl.uniform1f(groundUniforms.uFogPower, FOG_POWER);
 
-  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.drawElements(gl.TRIANGLES, groundMesh.indexCount, gl.UNSIGNED_SHORT, 0);
 
-  // ---- Pass 2: instanced grass tufts rooted in the ground ----
+  // ---- Pass 3: instanced spruce trees around the camera ----
+  ensureActiveTrees(pose.x, pose.z);
+  if (treeInstancesDirty) uploadTreeInstances(renderer);
+
+  if (treeMesh.instanceCount > 0) {
+    gl.useProgram(treeProgram);
+    gl.bindVertexArray(treeMesh.vao);
+    gl.uniformMatrix4fv(treeUniforms.uViewProj, false, viewProj);
+    gl.uniform3f(treeUniforms.uCamPos, pose.x, pose.y, pose.z);
+    gl.uniform3f(treeUniforms.uSunDir, SUN_DIR[0], SUN_DIR[1], SUN_DIR[2]);
+    gl.uniform3f(treeUniforms.uSunHorizon, SUN_HORIZON[0], SUN_HORIZON[1], SUN_HORIZON[2]);
+    gl.uniform1f(treeUniforms.uTime, reduceMotion ? 0 : (now / 1000) % 3600);
+    gl.uniform1f(treeUniforms.uWind, reduceMotion ? 0 : 1);
+    gl.uniform2f(treeUniforms.uWindDir, WIND_DIRECTION[0], WIND_DIRECTION[1]);
+    gl.uniform1f(treeUniforms.uFadeStart, TREE_FADE_START);
+    gl.uniform1f(treeUniforms.uFadeEnd, TREE_FADE_END);
+    gl.uniform1f(treeUniforms.uFogDensity, FOG_DENSITY);
+    gl.uniform1f(treeUniforms.uFogPower, FOG_POWER);
+    gl.uniform3f(treeUniforms.uHorizonCol, HORIZON_COLOR[0], HORIZON_COLOR[1], HORIZON_COLOR[2]);
+    gl.uniform3f(treeUniforms.uSunTint, SUN_TINT[0], SUN_TINT[1], SUN_TINT[2]);
+    gl.drawElementsInstanced(gl.TRIANGLES, treeMesh.indexCount, gl.UNSIGNED_SHORT, 0, treeMesh.instanceCount);
+  }
+
+  // ---- Pass 4: instanced grass tufts rooted in the ground ----
   gl.useProgram(grassProgram);
   gl.depthFunc(gl.LEQUAL);
 
