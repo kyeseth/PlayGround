@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#071612">
+  <meta name="description" content="Flat. is a barebone first-person walk across an endless, perfectly flat world.">
+  <title>Flat. — A first-person walk</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23071612'/%3E%3Cpath d='M10 42h44' stroke='%23ffcf5c' stroke-width='3'/%3E%3Ccircle cx='42' cy='20' r='7' fill='%23ffcf5c'/%3E%3Cpath d='M12 50h40' stroke='%23f3efe3' stroke-opacity='.45' stroke-width='2' stroke-dasharray='4 5'/%3E%3C/svg%3E">
+</head>
+<body>
+  <main id="game" class="game" aria-label="Flat. — a first-person walk">
+    <canvas id="world" class="world" aria-label="An endless, flat checkerboard plain under a clear sky"></canvas>
+    <div class="vignette" aria-hidden="true"></div>
+
+    <!-- In-game HUD -->
+    <div id="hud" class="hud">
+      <header class="hud__top">
+        <div class="hud__brand" aria-hidden="true">Flat<span>.</span></div>
+
+        <div class="compass" aria-hidden="true">
+          <div class="compass__window" id="compass-window">
+            <div class="compass__track" id="compass-track"></div>
+          </div>
+          <i class="compass__needle"></i>
+        </div>
+
+        <div class="hud__esc desktop-only" aria-hidden="true"><kbd>Esc</kbd><span>Pause</span></div>
+
+        <button id="pause-btn" class="pause-btn touch-only" type="button" aria-label="Pause">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+            <path d="M8 6v12M16 6v12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </header>
+
+      <div class="crosshair" aria-hidden="true"></div>
+
+      <div class="hud__stat" aria-live="off">
+        <span class="hud__label">Distance walked</span>
+        <span class="hud__value"><strong id="hud-distance">0</strong><span>m</span></span>
+      </div>
+
+      <div class="hud__hint" id="hud-hint" aria-hidden="true">
+        <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move</span>
+        <i></i>
+        <span><kbd>Mouse</kbd> Look</span>
+        <i></i>
+        <span><kbd>Shift</kbd> Run</span>
+        <i></i>
+        <span><kbd>Space</kbd> Jump</span>
+      </div>
+    </div>
+
+    <!-- Touch controls (only shown while walking on a touch device) -->
+    <div id="touch-controls" class="touch-controls" hidden>
+      <div class="joystick" id="joystick" role="group" aria-label="Movement stick">
+        <div class="joystick__base" aria-hidden="true">
+          <span class="joystick__arrow joystick__arrow--up"></span>
+          <span class="joystick__arrow joystick__arrow--right"></span>
+          <span class="joystick__arrow joystick__arrow--down"></span>
+          <span class="joystick__arrow joystick__arrow--left"></span>
+        </div>
+        <div class="joystick__knob" id="joystick-knob" aria-hidden="true"></div>
+      </div>
+
+      <button id="jump-btn" class="jump-btn" type="button" aria-label="Jump">
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
+          <path d="M12 19V5M5.5 11.5 12 5l6.5 6.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span>Jump</span>
+      </button>
+    </div>
+
+    <!-- Title screen -->
+    <section id="start-screen" class="screen screen--start" role="dialog" aria-modal="true" aria-labelledby="start-title">
+      <div class="veil" aria-hidden="true"></div>
+      <div class="screen__content">
+        <p class="eyebrow"><i aria-hidden="true"></i>A first-person walk</p>
+        <h1 class="title" id="start-title">Flat<span class="title__dot">.</span></h1>
+        <p class="lede">A world with nothing on it.<br>Walk as far as you like.</p>
+
+        <div class="cta-row">
+          <button id="start-btn" class="btn btn--primary" type="button" aria-label="Start">
+            <span>Start</span>
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path d="M5 12h13M12.5 5.5 19 12l-6.5 6.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+          <p class="cta-note">
+            <span class="desktop-only">Mouse look &amp; keyboard</span>
+            <span class="touch-only">Touch to look &amp; move</span>
+          </p>
+        </div>
+
+        <ul class="legend desktop-only" aria-label="Controls">
+          <li><span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span class="legend__label">Move</span></li>
+          <li><span class="keys"><kbd>Mouse</kbd></span><span class="legend__label">Look</span></li>
+          <li><span class="keys"><kbd>Shift</kbd></span><span class="legend__label">Run</span></li>
+          <li><span class="keys"><kbd>Space</kbd></span><span class="legend__label">Jump</span></li>
+        </ul>
+
+        <ul class="legend legend--touch touch-only" aria-label="Touch controls">
+          <li><span class="legend__num">01</span><span class="legend__label">Left thumb to walk</span></li>
+          <li><span class="legend__num">02</span><span class="legend__label">Drag the view to look around</span></li>
+          <li><span class="legend__num">03</span><span class="legend__label">Tap Jump to hop</span></li>
+        </ul>
+      </div>
+      <p class="screen__foot" aria-hidden="true">No walls <i></i> No goals <i></i> No edge</p>
+    </section>
+
+    <!-- Pause screen -->
+    <section id="pause-screen" class="screen screen--pause" role="dialog" aria-modal="true" aria-labelledby="pause-title" hidden>
+      <div class="veil" aria-hidden="true"></div>
+      <div class="screen__content">
+        <p class="eyebrow"><i aria-hidden="true"></i>Walk paused</p>
+        <h1 class="title title--pause" id="pause-title">Paused<span class="title__dot">.</span></h1>
+        <p class="lede">The flat will wait for you.</p>
+
+        <div class="stats" aria-label="Walk statistics">
+          <div class="stats__item">
+            <span class="stats__label">Distance</span>
+            <span class="stats__value" id="pause-distance">0 m</span>
+          </div>
+          <div class="stats__item">
+            <span class="stats__label">Time out</span>
+            <span class="stats__value" id="pause-time">0:00</span>
+          </div>
+        </div>
+
+        <div class="cta-row">
+          <button id="resume-btn" class="btn btn--primary" type="button" aria-label="Resume">
+            <span>Resume</span>
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path d="M5 12h13M12.5 5.5 19 12l-6.5 6.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+          <button id="restart-btn" class="btn btn--ghost" type="button">Restart walk</button>
+        </div>
+
+        <p class="cta-note cta-note--pause">
+          <span class="desktop-only">Press Enter to keep walking</span>
+          <span class="touch-only">Tap Resume to keep walking</span>
+        </p>
+      </div>
+    </section>
+
+    <p id="graphics-note" class="graphics-note" role="status" hidden>
+      WebGL 2 could not start on this device. The controls still work, but the world cannot be drawn.
+    </p>
+  </main>
+
+  <script type="module" src="game.js"></script>
+</body>
+</html>
