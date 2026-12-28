@@ -443,6 +443,7 @@ kbd {
   line-height: 1;
   letter-spacing: 0.18em;
   text-transform: uppercase;
+  white-space: nowrap;
 }
 
 .stats__value {
@@ -538,6 +539,12 @@ kbd {
     calc(var(--hud-edge) + var(--safe-left));
 }
 
+.hud__id {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
 .hud__brand {
   color: var(--cream);
   font-family: var(--font-display);
@@ -550,6 +557,42 @@ kbd {
 
 .hud__brand span {
   color: var(--accent);
+}
+
+.hud__time {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: rgba(243, 239, 227, 0.86);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.4);
+}
+
+.hud__time span {
+  color: var(--cream);
+  font-variant-numeric: tabular-nums;
+}
+
+.hud__time i {
+  font-style: normal;
+  color: rgba(243, 239, 227, 0.56);
+}
+
+.hud__time i::before {
+  content: "";
+  display: inline-block;
+  width: 3px;
+  height: 3px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: middle;
+  opacity: 0.85;
 }
 
 .hud__esc {
@@ -1074,6 +1117,14 @@ body.is-touch .hud::after {
     font-size: 1.65rem;
   }
 
+  .hud__id {
+    gap: 6px;
+  }
+
+  .hud__time i {
+    display: none;
+  }
+
   .pause-btn {
     width: 40px;
     height: 40px;
@@ -1089,7 +1140,13 @@ body.is-touch .hud::after {
   }
 
   .stats {
-    gap: 34px;
+    flex-wrap: wrap;
+    gap: 18px 22px;
+  }
+
+  #pause-tod {
+    font-size: 1.4rem;
+    line-height: 1.15;
   }
 
   .cta-note--pause {

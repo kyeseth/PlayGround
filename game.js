@@ -12,6 +12,8 @@ const canvas = byId('world');
 const hud = byId('hud');
 const hudDistance = byId('hud-distance');
 const hudHint = byId('hud-hint');
+const hudTime = byId('hud-time');
+const hudPhase = byId('hud-phase');
 const compassWindow = byId('compass-window');
 const compassTrack = byId('compass-track');
 const startScreen = byId('start-screen');
@@ -22,6 +24,7 @@ const restartBtn = byId('restart-btn');
 const pauseBtn = byId('pause-btn');
 const pauseDistance = byId('pause-distance');
 const pauseTime = byId('pause-time');
+const pauseTod = byId('pause-tod');
 const touchControls = byId('touch-controls');
 const joystick = byId('joystick');
 const joystickKnob = byId('joystick-knob');
@@ -64,24 +67,171 @@ const DRAG_SENSITIVITY = 0.0032;
 const JUMP_BUFFER_TIME = 0.14;
 const START_PITCH = -0.04;
 
-const SUN_DIR = (() => {
-  const x = 0.42;
-  const y = 0.215;
-  const z = -0.88;
-  const length = Math.hypot(x, y, z);
-  return [x / length, y / length, z / length];
-})();
+/* --------------------------------------------------------------------------
+   Day & night cycle
+   One full day takes five minutes of walking; the walk begins at a low golden
+   morning tuned to the original framing (sun ahead-right, about 12 degrees up).
+   The sun rises front-right at 06:00, crosses the southern sky and sets
+   behind-left at 18:00; the moon runs the same path twelve hours out of phase.
+   -------------------------------------------------------------------------- */
 
-const SUN_HORIZON = (() => {
-  const length = Math.hypot(SUN_DIR[0], SUN_DIR[2]);
-  return [SUN_DIR[0] / length, 0, SUN_DIR[2] / length];
-})();
+const SECONDS_PER_DAY = 300;
+const START_HOUR = 7.1;
+const SUN_MAX_ELEVATION = (46 * Math.PI) / 180;
+const SUN_AZ_NOON = (-31.5 * Math.PI) / 180;
+const SUN_AZ_SWEEP = (60 * Math.PI) / 180;
+const MOON_COLOR = [0.88, 0.92, 1.0];
 
-// Sky palette shared by the sky, ground, grass and tree shaders.
-const HORIZON_COLOR = [0.867, 0.914, 0.874];
-const SUN_TINT = [1.0, 0.85, 0.6];
-const ZENITH_COLOR = [0.192, 0.431, 0.639];
-const SUN_DISC_COLOR = [1.0, 0.92, 0.70];
+function sunPath(arc) {
+  const sinEl = Math.sin(arc) * Math.sin(SUN_MAX_ELEVATION);
+  const cosEl = Math.sqrt(Math.max(0, 1 - sinEl * sinEl));
+  const az = SUN_AZ_NOON + SUN_AZ_SWEEP * Math.cos(arc);
+  return [Math.sin(az) * cosEl, sinEl, -Math.cos(az) * cosEl];
+}
+
+const SUN_START_ARC = ((START_HOUR - 6) / 12) * Math.PI;
+// The starting morning sun also aims the forest clearing's open sun corridor.
+const SUN_DIR = sunPath(SUN_START_ARC);
+
+// Sky, haze and light palettes keyed by sun elevation (sin of altitude, so
+// -0.72 is midnight, 0 is the horizon and 0.72 is the highest noon sun).
+const SKY_KEYS = [
+  {
+    el: -0.75, // deep night
+    zenith: [0.010, 0.018, 0.052], horizon: [0.045, 0.070, 0.135],
+    glow: [0.30, 0.40, 0.68], sunDisc: [1.0, 0.90, 0.70],
+    key: [0.34, 0.47, 0.80], ambient: [0.22, 0.30, 0.50],
+    flat: [0.115, 0.165, 0.315], scene: [0.20, 0.28, 0.50],
+  },
+  {
+    el: -0.20, // last light / first light
+    zenith: [0.022, 0.036, 0.100], horizon: [0.085, 0.110, 0.200],
+    glow: [0.34, 0.38, 0.60], sunDisc: [1.0, 0.90, 0.70],
+    key: [0.40, 0.46, 0.72], ambient: [0.24, 0.29, 0.46],
+    flat: [0.14, 0.18, 0.32], scene: [0.24, 0.29, 0.48],
+  },
+  {
+    el: -0.05, // blue hour
+    zenith: [0.085, 0.125, 0.285], horizon: [0.47, 0.31, 0.35],
+    glow: [0.90, 0.45, 0.33], sunDisc: [1.0, 0.86, 0.60],
+    key: [0.85, 0.55, 0.46], ambient: [0.55, 0.48, 0.62],
+    flat: [0.52, 0.40, 0.44], scene: [0.62, 0.48, 0.54],
+  },
+  {
+    el: 0.035, // sunrise / sunset
+    zenith: [0.15, 0.25, 0.49], horizon: [0.98, 0.64, 0.42],
+    glow: [1.0, 0.56, 0.30], sunDisc: [1.0, 0.85, 0.57],
+    key: [1.18, 0.74, 0.46], ambient: [0.80, 0.66, 0.72],
+    flat: [0.96, 0.70, 0.52], scene: [1.04, 0.76, 0.58],
+  },
+  {
+    el: 0.105, // golden hour
+    zenith: [0.18, 0.36, 0.58], horizon: [0.93, 0.86, 0.74],
+    glow: [1.0, 0.80, 0.52], sunDisc: [1.0, 0.91, 0.68],
+    key: [1.12, 0.96, 0.74], ambient: [0.85, 0.90, 0.94],
+    flat: [1.0, 0.92, 0.86], scene: [1.0, 0.94, 0.88],
+  },
+  {
+    el: 0.205, // the walk starts here
+    zenith: [0.192, 0.431, 0.639], horizon: [0.867, 0.914, 0.874],
+    glow: [1.0, 0.85, 0.60], sunDisc: [1.0, 0.92, 0.70],
+    key: [1.10, 1.03, 0.88], ambient: [0.86, 0.94, 1.0],
+    flat: [1.0, 1.0, 1.0], scene: [1.0, 1.0, 1.0],
+  },
+  {
+    el: 0.40, // late morning / afternoon
+    zenith: [0.17, 0.42, 0.65], horizon: [0.86, 0.92, 0.90],
+    glow: [1.0, 0.92, 0.78], sunDisc: [1.0, 0.95, 0.84],
+    key: [1.10, 1.06, 0.96], ambient: [0.84, 0.94, 1.0],
+    flat: [1.03, 1.03, 1.0], scene: [1.03, 1.03, 1.0],
+  },
+  {
+    el: 0.72, // high noon
+    zenith: [0.155, 0.405, 0.66], horizon: [0.86, 0.925, 0.92],
+    glow: [1.0, 0.95, 0.86], sunDisc: [1.0, 0.97, 0.90],
+    key: [1.10, 1.08, 1.0], ambient: [0.82, 0.94, 1.0],
+    flat: [1.05, 1.05, 1.02], scene: [1.05, 1.05, 1.02],
+  },
+];
+
+function mix3(a, b, t) {
+  return [
+    a[0] + (b[0] - a[0]) * t,
+    a[1] + (b[1] - a[1]) * t,
+    a[2] + (b[2] - a[2]) * t,
+  ];
+}
+
+function sampleSkyPalette(el) {
+  let i = 0;
+  while (i < SKY_KEYS.length - 2 && el > SKY_KEYS[i + 1].el) i++;
+  const a = SKY_KEYS[i];
+  const b = SKY_KEYS[i + 1];
+  const t = clamp((el - a.el) / (b.el - a.el), 0, 1);
+  return {
+    zenith: mix3(a.zenith, b.zenith, t),
+    horizon: mix3(a.horizon, b.horizon, t),
+    glow: mix3(a.glow, b.glow, t),
+    sunDisc: mix3(a.sunDisc, b.sunDisc, t),
+    key: mix3(a.key, b.key, t),
+    ambient: mix3(a.ambient, b.ambient, t),
+    flat: mix3(a.flat, b.flat, t),
+    scene: mix3(a.scene, b.scene, t),
+  };
+}
+
+function getCycleState(seconds) {
+  const hours = (START_HOUR + (seconds / SECONDS_PER_DAY) * 24) % 24;
+  const arc = ((hours - 6) / 12) * Math.PI;
+  const sunDir = sunPath(arc);
+  const moonDir = sunPath(arc + Math.PI);
+  const el = sunDir[1];
+  const palette = sampleSkyPalette(el);
+
+  const sunVis = smoothstepRange(-0.035, 0.012, el);
+  const moonVis = smoothstepRange(-0.02, 0.05, moonDir[1])
+    * (0.28 + 0.72 * (1 - smoothstepRange(-0.06, 0.2, el)));
+  const starAlpha = 1 - smoothstepRange(-0.2, -0.02, el);
+  const twilight = smoothstepRange(-0.18, 0.035, el)
+    * (1 - smoothstepRange(0.045, 0.3, el));
+  const night = 1 - smoothstepRange(-0.2, 0.03, el);
+
+  // Haze glow and key light follow the sun by day, the moon by night. Both
+  // blend smoothly through the horizon band so lighting never pops at dusk.
+  const lightBlend = smoothstepRange(-0.12, 0.12, el);
+  const lx = sunDir[0] * lightBlend + moonDir[0] * (1 - lightBlend);
+  const ly = sunDir[1] * lightBlend + moonDir[1] * (1 - lightBlend);
+  const lz = sunDir[2] * lightBlend + moonDir[2] * (1 - lightBlend);
+  const lightLen = Math.hypot(lx, ly, lz) || 1;
+  const lightDir = [lx / lightLen, ly / lightLen, lz / lightLen];
+  const sunH = Math.hypot(sunDir[0], sunDir[2]) || 1;
+  const moonH = Math.hypot(moonDir[0], moonDir[2]) || 1;
+  const sunWeight = smoothstepRange(-0.1, 0.05, el);
+  let gx = (sunDir[0] / sunH) * sunWeight + (moonDir[0] / moonH) * (1 - sunWeight);
+  let gz = (sunDir[2] / sunH) * sunWeight + (moonDir[2] / moonH) * (1 - sunWeight);
+  const glowLen = Math.hypot(gx, gz);
+  if (glowLen > 0.05) {
+    gx /= glowLen;
+    gz /= glowLen;
+  } else {
+    gx = moonDir[0] / moonH;
+    gz = moonDir[2] / moonH;
+  }
+
+  return {
+    hours,
+    sunDir,
+    moonDir,
+    lightDir,
+    glowDir: [gx, 0, gz],
+    palette,
+    sunVis,
+    moonVis,
+    starAlpha,
+    twilight,
+    fogDensity: FOG_DENSITY * (1 + 0.14 * twilight + 0.1 * night),
+  };
+}
 
 // Ground texture & distance haze.
 const GROUND_TEXTURE_URL = 'textures/ground.png';
@@ -245,7 +395,18 @@ uniform vec3 uCamRight;
 uniform vec3 uCamUp;
 uniform vec3 uCamForward;
 uniform vec3 uSunDir;
+uniform vec3 uMoonDir;
 uniform vec3 uSunHorizon;
+uniform vec3 uZenithCol;
+uniform vec3 uHorizonCol;
+uniform vec3 uGlowTint;
+uniform vec3 uSunDiscCol;
+uniform vec3 uMoonCol;
+uniform float uSunVis;
+uniform float uMoonVis;
+uniform float uStarAlpha;
+uniform float uTwilight;
+uniform float uTime;
 uniform float uTanHalfFov;
 uniform float uAspect;
 
@@ -255,6 +416,25 @@ float hash21(vec2 p) {
   return fract((p3.x + p3.y) * p3.z);
 }
 
+// Procedural star field on a spherical grid. Only a quarter of cells hold a
+// star so the sky stays sparse and believable.
+float starField(vec3 rd) {
+  float azimuth = atan(rd.z, rd.x) / 6.2831853;
+  float elevation = asin(clamp(rd.y, -1.0, 1.0)) / 1.5707963;
+  vec2 uv = vec2(azimuth * 150.0, elevation * 105.0);
+  vec2 cell = floor(uv);
+  vec2 f = fract(uv) - 0.5;
+  float rnd = hash21(cell);
+  vec2 offset = (vec2(hash21(cell + 17.3), hash21(cell + 41.7)) - 0.5) * 0.68;
+  float d = length(f - offset);
+  float point = smoothstep(0.115, 0.015, d);
+  float presence = step(0.74, rnd);
+  float size = mix(0.55, 1.25, fract(rnd * 13.37));
+  float brightness = mix(0.3, 1.0, pow(fract(rnd * 41.17), 3.0));
+  float twinkle = 0.8 + 0.2 * sin(uTime * (1.4 + fract(rnd * 7.1) * 2.4) + rnd * 40.0);
+  return presence * point * size * brightness * twinkle;
+}
+
 void main() {
   vec3 rd = normalize(
     uCamForward
@@ -262,30 +442,50 @@ void main() {
     + uCamUp * (vNdc.y * uTanHalfFov)
   );
 
-  vec3 zenith = vec3(${ZENITH_COLOR.map(glslNumber).join(', ')});
-  vec3 horizon = vec3(${HORIZON_COLOR.map(glslNumber).join(', ')});
-  vec3 sunTint = vec3(${SUN_TINT.map(glslNumber).join(', ')});
-
   // The haze at the horizon is shared by ground and sky, so they meet seamlessly.
   vec3 rdFlat = normalize(vec3(rd.x, 0.0, rd.z) + vec3(0.0, 0.0, 1e-6));
   float sdH = max(dot(rdFlat, uSunHorizon), 0.0);
   float horizonGlow = pow(sdH, 64.0) * 0.08 + pow(sdH, 10.0) * 0.05;
-  vec3 horizonCol = horizon + sunTint * horizonGlow;
+  vec3 horizonCol = uHorizonCol + uGlowTint * horizonGlow;
 
   float h = clamp(rd.y, 0.0, 1.0);
   float grad = 1.0 - pow(1.0 - h, 2.35);
-  vec3 sky = mix(horizonCol, zenith, grad);
+  vec3 sky = mix(horizonCol, uZenithCol, grad);
 
-  // Soft halo hugging the sun; fades to zero right at the horizon.
-  float sd = max(dot(rd, uSunDir), 0.0001);
-  float above = smoothstep(0.0, 0.05, rd.y);
-  float glow = (pow(sd, 1200.0) * 0.25 + pow(sd, 200.0) * 0.08 + pow(sd, 32.0) * 0.05) * above;
-  sky += sunTint * glow;
+  // A warm/cool band hugs the horizon through dawn and dusk.
+  sky += vec3(0.95, 0.42, 0.24) * (uTwilight * 0.22 * exp(-h * 9.0) * (0.35 + 0.65 * sdH));
 
-  // Small, bright sun disc.
-  float disc = smoothstep(0.99958, 0.99980, sd);
-  sky = mix(sky, vec3(${SUN_DISC_COLOR.map(glslNumber).join(', ')}), disc);
-  sky += sunTint * pow(sd, 2400.0) * 0.2;
+  // Stars and the moon own the night sky.
+  if (uStarAlpha > 0.002) {
+    float fade = smoothstep(0.015, 0.18, rd.y);
+    float twinkles = starField(rd);
+    vec3 starCol = mix(vec3(0.84, 0.90, 1.0), vec3(1.0, 0.95, 0.86), fract(twinkles * 37.0));
+    sky += starCol * (twinkles * uStarAlpha * fade);
+  }
+
+  if (uMoonVis > 0.002) {
+    float md = max(dot(rd, uMoonDir), 0.0);
+    float mAbove = smoothstep(-0.005, 0.03, rd.y);
+    float mHalo = (pow(md, 900.0) * 0.22 + pow(md, 90.0) * 0.07 + pow(md, 14.0) * 0.035) * uMoonVis * mAbove;
+    sky += uMoonCol * mHalo;
+    float mDisc = smoothstep(0.99968, 0.99984, md) * uMoonVis * mAbove;
+    sky = mix(sky, uMoonCol, mDisc);
+    // Soft earthshine rim on the dark limb of the moon.
+    sky += uMoonCol * pow(md, 1600.0) * 0.25 * uMoonVis * mAbove;
+  }
+
+  // Sun halo and disc; both fade out as the sun sinks below the horizon.
+  if (uSunVis > 0.002) {
+    float sd = max(dot(rd, uSunDir), 0.0001);
+    float above = smoothstep(0.0, 0.05, rd.y);
+    float sunFade = uSunVis * above;
+    float glow = (pow(sd, 1200.0) * 0.25 + pow(sd, 200.0) * 0.08 + pow(sd, 32.0) * 0.05) * sunFade;
+    sky += uGlowTint * glow;
+
+    float disc = smoothstep(0.99958, 0.99980, sd) * sunFade;
+    sky = mix(sky, uSunDiscCol, disc);
+    sky += uGlowTint * pow(sd, 2400.0) * 0.2 * sunFade;
+  }
 
   vec3 col = clamp(sky, 0.0, 1.0);
   // A whisper of dithering keeps the sky gradient free of banding.
@@ -331,8 +531,11 @@ in vec3 vNormal;
 out vec4 outColor;
 
 uniform vec3 uCamPos;
-uniform vec3 uSunDir;
+uniform vec3 uLightDir;
+uniform vec3 uFlatLight;
 uniform vec3 uSunHorizon;
+uniform vec3 uHorizonCol;
+uniform vec3 uGlowTint;
 uniform sampler2D uGround;
 uniform float uTile;
 uniform float uLodBias;
@@ -389,12 +592,12 @@ void main() {
   // Gentle daylight lift so the floor sits well under the pale sky.
   ground = ground * 1.08 + vec3(0.012, 0.012, 0.006);
 
-  // Slope light reveals the swells: sunny faces warm and bright, lee slopes
-  // cool and dusky, with hollows a little damper than the crowns.
+  // Time-of-day light plus slope relief: sunlit faces warm and bright, lee
+  // slopes cool and dusky, with hollows a little damper than the crowns.
   vec3 n = normalize(vNormal);
-  float relief = clamp((dot(n, uSunDir) - uSunDir.y) * 3.2, -0.55, 0.55);
-  ground *= 1.0 + relief * 0.5;
-  ground *= mix(vec3(0.9, 0.95, 1.04), vec3(1.09, 1.04, 0.93), clamp(relief * 1.5 + 0.5, 0.0, 1.0));
+  float relief = clamp((dot(n, uLightDir) - uLightDir.y) * 3.2, -0.55, 0.55);
+  ground *= uFlatLight * (1.0 + relief * 0.5);
+  ground *= mix(vec3(0.93, 0.96, 1.02), vec3(1.05, 1.02, 0.95), clamp(relief * 1.5 + 0.5, 0.0, 1.0));
   float hollow = smoothstep(-1.2, 1.1, vWorld.y);
   ground *= mix(0.86, 1.05, hollow);
 
@@ -403,7 +606,7 @@ void main() {
   vec3 rdFlat = normalize(vec3(p.x - uCamPos.x, 0.0, p.y - uCamPos.z) + vec3(1e-6, 0.0, 0.0));
   float sdH = max(dot(rdFlat, uSunHorizon), 0.0);
   float glow = pow(sdH, 64.0) * 0.08 + pow(sdH, 10.0) * 0.05;
-  vec3 horizonCol = vec3(${HORIZON_COLOR.map(glslNumber).join(', ')}) + vec3(${SUN_TINT.map(glslNumber).join(', ')}) * glow;
+  vec3 horizonCol = uHorizonCol + uGlowTint * glow;
   vec3 col = clamp(mix(ground, horizonCol, fog), 0.0, 1.0);
 
   float dither = (hash21(gl_FragCoord.xy) - 0.5) / 255.0;
@@ -437,7 +640,8 @@ uniform vec2 uWindDir;
 uniform float uFogDensity;
 uniform float uFogPower;
 uniform vec3 uHorizonCol;
-uniform vec3 uSunTint;
+uniform vec3 uGlowTint;
+uniform vec3 uSceneLight;
 
 out vec3 vColor;
 out vec3 vFogColor;
@@ -510,6 +714,7 @@ void main() {
   float sunFacing = dot(leanDir, normalize(uSunHorizon.xz + vec2(1e-5)));
   col *= mix(0.68, 1.0, smoothstep(0.0, 0.45, t));
   col *= 0.94 + 0.10 * sunFacing + 0.12 * t;
+  col *= uSceneLight;
 
   // Horizon haze, matched to the ground shader's directional glow.
   float fog = 1.0 - exp(-pow(dist * uFogDensity, uFogPower));
@@ -519,7 +724,7 @@ void main() {
 
   vColor = col;
   vFog = fog;
-  vFogColor = uHorizonCol + uSunTint * glow;
+  vFogColor = uHorizonCol + uGlowTint * glow;
 }
 `;
 
@@ -571,7 +776,7 @@ uniform float uFadeEnd;
 uniform float uFogDensity;
 uniform float uFogPower;
 uniform vec3 uHorizonCol;
-uniform vec3 uSunTint;
+uniform vec3 uGlowTint;
 
 out vec3 vNormal;
 out vec3 vColor;
@@ -619,7 +824,7 @@ void main() {
   float sdH = max(dot(hd, normalize(uSunHorizon.xz + vec2(1e-5))), 0.0);
   float glow = pow(sdH, 64.0) * 0.08 + pow(sdH, 10.0) * 0.05;
   vFog = clamp(fog, 0.0, 1.0);
-  vFogColor = uHorizonCol + uSunTint * glow;
+  vFogColor = uHorizonCol + uGlowTint * glow;
 }
 `;
 
@@ -633,7 +838,9 @@ in vec3 vFogColor;
 in float vFog;
 
 uniform vec3 uCamPos;
-uniform vec3 uSunDir;
+uniform vec3 uLightDir;
+uniform vec3 uKeyColor;
+uniform vec3 uAmbientColor;
 out vec4 outColor;
 
 float hash21(vec2 p) {
@@ -648,12 +855,12 @@ void main() {
   // undersides of drooping boughs stay visible and shaded.
   if (dot(n, normalize(uCamPos - vWorld)) < 0.0) n = -n;
 
-  float ndl = max(dot(n, uSunDir), 0.0);
+  float ndl = max(dot(n, uLightDir), 0.0);
   float sky = n.y * 0.5 + 0.5;
   float key = ndl * 0.74 + 0.12;
   float fill = 0.4 + 0.22 * sky;
-  vec3 lit = vColor * (key * vec3(1.1, 1.03, 0.88) + fill * vec3(0.86, 0.94, 1.0));
-  lit += vColor * vec3(0.1, 0.09, 0.05) * pow(ndl, 2.0);
+  vec3 lit = vColor * (key * uKeyColor + fill * uAmbientColor);
+  lit += vColor * uKeyColor * vec3(0.09, 0.085, 0.06) * pow(ndl, 2.0);
 
   vec3 col = clamp(mix(lit, vFogColor, vFog), 0.0, 1.0);
   float dither = (hash21(gl_FragCoord.xy) - 0.5) / 255.0;
@@ -1283,21 +1490,23 @@ function createRenderer() {
   const treeProgram = createProgram(gl, TREE_VERTEX_SHADER, TREE_FRAGMENT_SHADER);
 
   const skyUniforms = getUniforms(gl, skyProgram, [
-    'uCamRight', 'uCamUp', 'uCamForward', 'uSunDir', 'uSunHorizon',
-    'uTanHalfFov', 'uAspect',
+    'uCamRight', 'uCamUp', 'uCamForward', 'uSunDir', 'uMoonDir', 'uSunHorizon',
+    'uZenithCol', 'uHorizonCol', 'uGlowTint', 'uSunDiscCol', 'uMoonCol',
+    'uSunVis', 'uMoonVis', 'uStarAlpha', 'uTwilight', 'uTime', 'uTanHalfFov', 'uAspect',
   ]);
   const groundUniforms = getUniforms(gl, groundProgram, [
-    'uViewProj', 'uCamPos', 'uSunDir', 'uSunHorizon',
-    'uGround', 'uTile', 'uLodBias', 'uFogDensity', 'uFogPower',
+    'uViewProj', 'uCamPos', 'uLightDir', 'uFlatLight', 'uSunHorizon',
+    'uHorizonCol', 'uGlowTint', 'uGround', 'uTile', 'uLodBias', 'uFogDensity', 'uFogPower',
   ]);
   const grassUniforms = getUniforms(gl, grassProgram, [
     'uViewProj', 'uCamPos', 'uSunHorizon', 'uTime', 'uPeriod',
     'uFadeStart', 'uFadeEnd', 'uWind', 'uWindDir',
-    'uFogDensity', 'uFogPower', 'uHorizonCol', 'uSunTint',
+    'uFogDensity', 'uFogPower', 'uHorizonCol', 'uGlowTint', 'uSceneLight',
   ]);
   const treeUniforms = getUniforms(gl, treeProgram, [
-    'uViewProj', 'uCamPos', 'uSunDir', 'uSunHorizon', 'uTime', 'uWind', 'uWindDir',
-    'uFadeStart', 'uFadeEnd', 'uFogDensity', 'uFogPower', 'uHorizonCol', 'uSunTint',
+    'uViewProj', 'uCamPos', 'uLightDir', 'uKeyColor', 'uAmbientColor', 'uSunHorizon',
+    'uTime', 'uWind', 'uWindDir', 'uFadeStart', 'uFadeEnd',
+    'uFogDensity', 'uFogPower', 'uHorizonCol', 'uGlowTint',
   ]);
 
   // Fullscreen triangle for the sky.
@@ -1384,6 +1593,8 @@ const player = {
 
 let walked = 0;
 let playTime = 0;
+let currentCycle = getCycleState(0);
+let lastShownClock = '';
 let jumpBuffer = 0;
 let lastShownDistance = -1;
 
@@ -1460,6 +1671,23 @@ function formatClock(seconds) {
   return `${minutes}:${String(total % 60).padStart(2, '0')}`;
 }
 
+function formatHour(hours) {
+  const wrapped = ((hours % 24) + 24) % 24;
+  const h = Math.floor(wrapped);
+  const m = Math.floor((wrapped - h) * 60);
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+function phaseName(hours) {
+  if (hours >= 5 && hours < 7) return 'Dawn';
+  if (hours >= 7 && hours < 11) return 'Morning';
+  if (hours >= 11 && hours < 14) return 'Midday';
+  if (hours >= 14 && hours < 17.5) return 'Afternoon';
+  if (hours >= 17.5 && hours < 19.5) return 'Dusk';
+  if (hours >= 19.5 && hours < 22) return 'Evening';
+  return 'Night';
+}
+
 /* --------------------------------------------------------------------------
    HUD / overlays
    -------------------------------------------------------------------------- */
@@ -1481,12 +1709,19 @@ function updateHud(force = false) {
     lastShownDistance = shown;
     hudDistance.textContent = formatDistance(walked);
   }
+  const clock = formatHour(currentCycle.hours);
+  if (force || clock !== lastShownClock) {
+    lastShownClock = clock;
+    hudTime.textContent = clock;
+    hudPhase.textContent = phaseName(currentCycle.hours);
+  }
   updateCompass(force);
 }
 
 function populatePauseScreen() {
   pauseDistance.textContent = `${formatDistance(walked)} m`;
   pauseTime.textContent = formatClock(playTime);
+  pauseTod.textContent = `${formatHour(currentCycle.hours)} · ${phaseName(currentCycle.hours)}`;
 }
 
 function showHint() {
@@ -1522,6 +1757,8 @@ function resetWalk() {
 
   walked = 0;
   playTime = 0;
+  currentCycle = getCycleState(0);
+  lastShownClock = '';
   jumpBuffer = 0;
   lastShownDistance = -1;
   lastUserHeading = NaN;
@@ -1903,8 +2140,9 @@ function update(dt) {
   const fovTarget = BASE_FOV + (wantRun && hasInput ? SPRINT_FOV_BOOST : 0);
   player.fov += (fovTarget - player.fov) * (1 - Math.exp(-5.5 * dt));
 
-  // ---- Clock and HUD ----
+  // ---- Clock, sky and HUD ----
   playTime += dt;
+  currentCycle = getCycleState(playTime);
   updateHud();
 }
 
@@ -2052,15 +2290,30 @@ function render(now) {
   gl.clearDepth(1.0);
   gl.clear(gl.DEPTH_BUFFER_BIT);
 
-  // ---- Pass 1: clear sky (no depth write, sits at the far plane) ----
+  const cycle = currentCycle;
+  const { palette, sunDir, moonDir, lightDir, glowDir, fogDensity } = cycle;
+  const animTime = reduceMotion ? 0 : (now / 1000) % 3600;
+
+  // ---- Pass 1: sky, sun, moon and stars (no depth write) ----
   gl.depthMask(false);
   gl.useProgram(skyProgram);
   gl.bindVertexArray(skyVao);
   gl.uniform3f(skyUniforms.uCamRight, rightX, rightY, rightZ);
   gl.uniform3f(skyUniforms.uCamUp, upX, upY, upZ);
   gl.uniform3f(skyUniforms.uCamForward, forwardX, forwardY, forwardZ);
-  gl.uniform3f(skyUniforms.uSunDir, SUN_DIR[0], SUN_DIR[1], SUN_DIR[2]);
-  gl.uniform3f(skyUniforms.uSunHorizon, SUN_HORIZON[0], SUN_HORIZON[1], SUN_HORIZON[2]);
+  gl.uniform3f(skyUniforms.uSunDir, sunDir[0], sunDir[1], sunDir[2]);
+  gl.uniform3f(skyUniforms.uMoonDir, moonDir[0], moonDir[1], moonDir[2]);
+  gl.uniform3f(skyUniforms.uSunHorizon, glowDir[0], glowDir[1], glowDir[2]);
+  gl.uniform3f(skyUniforms.uZenithCol, palette.zenith[0], palette.zenith[1], palette.zenith[2]);
+  gl.uniform3f(skyUniforms.uHorizonCol, palette.horizon[0], palette.horizon[1], palette.horizon[2]);
+  gl.uniform3f(skyUniforms.uGlowTint, palette.glow[0], palette.glow[1], palette.glow[2]);
+  gl.uniform3f(skyUniforms.uSunDiscCol, palette.sunDisc[0], palette.sunDisc[1], palette.sunDisc[2]);
+  gl.uniform3f(skyUniforms.uMoonCol, MOON_COLOR[0], MOON_COLOR[1], MOON_COLOR[2]);
+  gl.uniform1f(skyUniforms.uSunVis, cycle.sunVis);
+  gl.uniform1f(skyUniforms.uMoonVis, cycle.moonVis);
+  gl.uniform1f(skyUniforms.uStarAlpha, cycle.starAlpha);
+  gl.uniform1f(skyUniforms.uTwilight, cycle.twilight);
+  gl.uniform1f(skyUniforms.uTime, animTime);
   gl.uniform1f(skyUniforms.uTanHalfFov, tanHalfFov);
   gl.uniform1f(skyUniforms.uAspect, aspect);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -2074,12 +2327,15 @@ function render(now) {
 
   gl.uniformMatrix4fv(groundUniforms.uViewProj, false, viewProj);
   gl.uniform3f(groundUniforms.uCamPos, pose.x, pose.y, pose.z);
-  gl.uniform3f(groundUniforms.uSunDir, SUN_DIR[0], SUN_DIR[1], SUN_DIR[2]);
-  gl.uniform3f(groundUniforms.uSunHorizon, SUN_HORIZON[0], SUN_HORIZON[1], SUN_HORIZON[2]);
+  gl.uniform3f(groundUniforms.uLightDir, lightDir[0], lightDir[1], lightDir[2]);
+  gl.uniform3f(groundUniforms.uFlatLight, palette.flat[0], palette.flat[1], palette.flat[2]);
+  gl.uniform3f(groundUniforms.uSunHorizon, glowDir[0], glowDir[1], glowDir[2]);
+  gl.uniform3f(groundUniforms.uHorizonCol, palette.horizon[0], palette.horizon[1], palette.horizon[2]);
+  gl.uniform3f(groundUniforms.uGlowTint, palette.glow[0], palette.glow[1], palette.glow[2]);
   gl.uniform1i(groundUniforms.uGround, 0);
   gl.uniform1f(groundUniforms.uTile, GROUND_TILE_METERS);
   gl.uniform1f(groundUniforms.uLodBias, lodBias);
-  gl.uniform1f(groundUniforms.uFogDensity, FOG_DENSITY);
+  gl.uniform1f(groundUniforms.uFogDensity, fogDensity);
   gl.uniform1f(groundUniforms.uFogPower, FOG_POWER);
 
   gl.drawElements(gl.TRIANGLES, groundMesh.indexCount, gl.UNSIGNED_SHORT, 0);
@@ -2093,17 +2349,19 @@ function render(now) {
     gl.bindVertexArray(treeMesh.vao);
     gl.uniformMatrix4fv(treeUniforms.uViewProj, false, viewProj);
     gl.uniform3f(treeUniforms.uCamPos, pose.x, pose.y, pose.z);
-    gl.uniform3f(treeUniforms.uSunDir, SUN_DIR[0], SUN_DIR[1], SUN_DIR[2]);
-    gl.uniform3f(treeUniforms.uSunHorizon, SUN_HORIZON[0], SUN_HORIZON[1], SUN_HORIZON[2]);
-    gl.uniform1f(treeUniforms.uTime, reduceMotion ? 0 : (now / 1000) % 3600);
+    gl.uniform3f(treeUniforms.uLightDir, lightDir[0], lightDir[1], lightDir[2]);
+    gl.uniform3f(treeUniforms.uKeyColor, palette.key[0], palette.key[1], palette.key[2]);
+    gl.uniform3f(treeUniforms.uAmbientColor, palette.ambient[0], palette.ambient[1], palette.ambient[2]);
+    gl.uniform3f(treeUniforms.uSunHorizon, glowDir[0], glowDir[1], glowDir[2]);
+    gl.uniform1f(treeUniforms.uTime, animTime);
     gl.uniform1f(treeUniforms.uWind, reduceMotion ? 0 : 1);
     gl.uniform2f(treeUniforms.uWindDir, WIND_DIRECTION[0], WIND_DIRECTION[1]);
     gl.uniform1f(treeUniforms.uFadeStart, TREE_FADE_START);
     gl.uniform1f(treeUniforms.uFadeEnd, TREE_FADE_END);
-    gl.uniform1f(treeUniforms.uFogDensity, FOG_DENSITY);
+    gl.uniform1f(treeUniforms.uFogDensity, fogDensity);
     gl.uniform1f(treeUniforms.uFogPower, FOG_POWER);
-    gl.uniform3f(treeUniforms.uHorizonCol, HORIZON_COLOR[0], HORIZON_COLOR[1], HORIZON_COLOR[2]);
-    gl.uniform3f(treeUniforms.uSunTint, SUN_TINT[0], SUN_TINT[1], SUN_TINT[2]);
+    gl.uniform3f(treeUniforms.uHorizonCol, palette.horizon[0], palette.horizon[1], palette.horizon[2]);
+    gl.uniform3f(treeUniforms.uGlowTint, palette.glow[0], palette.glow[1], palette.glow[2]);
     gl.drawElementsInstanced(gl.TRIANGLES, treeMesh.indexCount, gl.UNSIGNED_SHORT, 0, treeMesh.instanceCount);
   }
 
@@ -2113,14 +2371,15 @@ function render(now) {
 
   gl.uniformMatrix4fv(grassUniforms.uViewProj, false, viewProj);
   gl.uniform3f(grassUniforms.uCamPos, pose.x, pose.y, pose.z);
-  gl.uniform3f(grassUniforms.uSunHorizon, SUN_HORIZON[0], SUN_HORIZON[1], SUN_HORIZON[2]);
-  gl.uniform1f(grassUniforms.uTime, reduceMotion ? 0 : (now / 1000) % 3600);
+  gl.uniform3f(grassUniforms.uSunHorizon, glowDir[0], glowDir[1], glowDir[2]);
+  gl.uniform1f(grassUniforms.uTime, animTime);
   gl.uniform1f(grassUniforms.uWind, reduceMotion ? 0.2 : 1);
   gl.uniform2f(grassUniforms.uWindDir, WIND_DIRECTION[0], WIND_DIRECTION[1]);
-  gl.uniform1f(grassUniforms.uFogDensity, FOG_DENSITY);
+  gl.uniform1f(grassUniforms.uFogDensity, fogDensity);
   gl.uniform1f(grassUniforms.uFogPower, FOG_POWER);
-  gl.uniform3f(grassUniforms.uHorizonCol, HORIZON_COLOR[0], HORIZON_COLOR[1], HORIZON_COLOR[2]);
-  gl.uniform3f(grassUniforms.uSunTint, SUN_TINT[0], SUN_TINT[1], SUN_TINT[2]);
+  gl.uniform3f(grassUniforms.uHorizonCol, palette.horizon[0], palette.horizon[1], palette.horizon[2]);
+  gl.uniform3f(grassUniforms.uGlowTint, palette.glow[0], palette.glow[1], palette.glow[2]);
+  gl.uniform3f(grassUniforms.uSceneLight, palette.scene[0], palette.scene[1], palette.scene[2]);
 
   for (const { layer, mesh } of grassLayers) {
     gl.uniform1f(grassUniforms.uPeriod, mesh.period);

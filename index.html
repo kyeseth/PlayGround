@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
   <meta name="theme-color" content="#071612">
-  <meta name="description" content="Flat. is a barebone first-person walk across an endless, gently rolling meadow of dirt, fallen leaves, gravel, grass and spruce groves.">
+  <meta name="description" content="Flat. is a barebone first-person walk across an endless, gently rolling meadow of dirt, fallen leaves, gravel, grass and spruce groves under a slow day and night sky.">
   <title>Flat. — A first-person walk</title>
   <link rel="stylesheet" href="styles.css">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23071612'/%3E%3Cpath d='M10 42h44' stroke='%23ffcf5c' stroke-width='3'/%3E%3Ccircle cx='42' cy='20' r='7' fill='%23ffcf5c'/%3E%3Cpath d='M12 50h40' stroke='%23f3efe3' stroke-opacity='.45' stroke-width='2' stroke-dasharray='4 5'/%3E%3C/svg%3E">
@@ -17,7 +17,10 @@
     <!-- In-game HUD -->
     <div id="hud" class="hud">
       <header class="hud__top">
-        <div class="hud__brand" aria-hidden="true">Flat<span>.</span></div>
+        <div class="hud__id" aria-hidden="true">
+          <div class="hud__brand">Flat<span>.</span></div>
+          <div class="hud__time"><span id="hud-time">07:06</span><i id="hud-phase">Morning</i></div>
+        </div>
 
         <div class="compass" aria-hidden="true">
           <div class="compass__window" id="compass-window">
@@ -79,7 +82,7 @@
       <div class="screen__content">
         <p class="eyebrow"><i aria-hidden="true"></i>A first-person walk</p>
         <h1 class="title" id="start-title">Flat<span class="title__dot">.</span></h1>
-        <p class="lede">A quiet wander among spruce and grass.<br>Walk as far as you like.</p>
+        <p class="lede">A quiet wander among spruce and grass,<br>from morning gold to starlit night.</p>
 
         <div class="cta-row">
           <button id="start-btn" class="btn btn--primary" type="button" aria-label="Start">
@@ -126,6 +129,10 @@
           <div class="stats__item">
             <span class="stats__label">Time out</span>
             <span class="stats__value" id="pause-time">0:00</span>
+          </div>
+          <div class="stats__item">
+            <span class="stats__label">Time of day</span>
+            <span class="stats__value" id="pause-tod">07:06</span>
           </div>
         </div>
 
