@@ -35,8 +35,7 @@
     <div id="minimap-wrap" class="hud hidden"><canvas id="minimap" width="160" height="160"></canvas><span class="map-label">PINE RIDGE</span></div>
     <div id="toast" class="toast"></div>
     <div id="prompt" class="prompt"></div>
-    <div id="crosshair" class="crosshair hidden"><i></i><i></i></div>
-    <div id="hotbar" class="hud hidden"></div>
+        <div id="hotbar" class="hud hidden"></div>
     <div id="touch-controls" class="hidden" aria-label="Touch controls">
       <div id="move-pad"><span id="joystick-knob"></span></div>
       <div class="touch-actions"><button data-action="attack">HIT</button><button data-action="interact">USE</button><button data-action="drop">DROP</button><button data-action="run">RUN</button></div>
@@ -51,11 +50,11 @@
         <button id="start-button" class="primary-button"><span>▶</span> BEGIN YOUR STORY</button>
         <div class="menu-footer"><span>✦ &nbsp; PINE RIDGE WILDERNESS</span><span>BUILD 01.04</span></div>
       </div>
-      <div class="controls-note"><span>W A S D</span> MOVE <i>·</i> <span>SHIFT</span> SPRINT <i>·</i> <span>E</span> USE / CHOP <i>·</i> <span>Q</span> DROP ITEM <i>·</i> <span>CLICK</span> ATTACK</div>
+      <div class="controls-note"><span>TOUCH</span> JOYSTICK &amp; ACTIONS <i>·</i> DRAG THE WORLD TO LOOK</div>
     </section>
     <section id="pause-screen" class="overlay hidden"><div class="menu-card pause-card"><div class="eyebrow"><span></span> TAKE A BREATH <span></span></div><h2>PAUSED</h2><p class="intro">The wilderness can wait.</p><button id="resume-button" class="primary-button">RESUME SURVIVAL</button><button id="restart-button" class="secondary-button">START A NEW DAY</button></div></section>
     <section id="craft-panel" class="side-panel hidden"><button class="panel-close" id="close-craft">×</button><div class="eyebrow">FIELD CRAFT</div><h2>Make it count.</h2><p>Use what you find. Every scrap matters.</p><div id="recipes"></div></section>
-    <button id="craft-button" class="craft-button hud hidden"><span>⚒</span> CRAFT <kbd>C</kbd></button>
+    <button id="craft-button" class="craft-button hud hidden"><span>⚒</span> CRAFT</button>
     <div id="game-over" class="overlay hidden"><div class="menu-card"><div class="eyebrow"><span></span> THE FOREST CLAIMS ANOTHER <span></span></div><h2>LOST TO THE NIGHT</h2><p class="intro" id="death-message">Your story ends here.</p><button id="try-again" class="primary-button">TRY AGAIN</button></div></div>
   </main>
   <script type="module" src="game.js"></script>
