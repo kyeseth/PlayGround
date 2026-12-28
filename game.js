@@ -2,33 +2,34 @@ import * as THREE from 'three';
 
 const $ = (id) => document.getElementById(id);
 const root = $('game-root');
-const isMobile = matchMedia('(pointer: coarse)').matches || innerWidth < 760;
+const isMobile = true;
 if (isMobile) document.body.classList.add('mobile');
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x82958a);
-scene.fog = new THREE.FogExp2(0x82958a, 0.00225);
+scene.fog = new THREE.FogExp2(0x82958a, 0.00155);
 const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.1, 700);
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.7));
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.autoUpdate = true;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.08;
 root.appendChild(renderer.domElement);
 
-const hemi = new THREE.HemisphereLight(0xdce5d5, 0x394535, 2.0); scene.add(hemi);
+const hemi = new THREE.HemisphereLight(0xdce5d5, 0x2d3b31, 2.35); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffe0ad, 3.0); sun.position.set(-90, 130, 50); sun.castShadow = true;
-sun.shadow.mapSize.set(1024, 1024); sun.shadow.camera.left = -90; sun.shadow.camera.right = 90; sun.shadow.camera.top = 90; sun.shadow.camera.bottom = -90; sun.shadow.bias = -0.0004; scene.add(sun);
+sun.shadow.mapSize.set(2048, 2048); sun.shadow.camera.left = -90; sun.shadow.camera.right = 90; sun.shadow.camera.top = 90; sun.shadow.camera.bottom = -90; sun.shadow.bias = -0.0004; scene.add(sun);
 const fill = new THREE.DirectionalLight(0xa9c5b5, 0.8); fill.position.set(80, 40, -100); scene.add(fill);
 
 const WORLD = 420;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const rand = (() => { let seed = 731992; return () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }; })();
 const heightAt = (x, z) => 1.25 + Math.sin(x * .035) * 1.3 + Math.cos(z * .027) * 1.4 + Math.sin((x + z) * .019) * 1.1 + Math.cos(x * .081 + z * .044) * .35;
-const groundMat = new THREE.MeshStandardMaterial({ color: 0x647654, roughness: 1 });
+const groundMat = new THREE.MeshStandardMaterial({ color: 0x5e704c, roughness: .92, metalness: 0 });
 const groundGeo = new THREE.PlaneGeometry(WORLD, WORLD, 140, 140); groundGeo.rotateX(-Math.PI / 2);
 const pos = groundGeo.attributes.position;
 for (let i=0; i<pos.count; i++) { const x=pos.getX(i), z=pos.getZ(i); pos.setY(i,heightAt(x,z)); }
@@ -129,7 +130,7 @@ const flame=new THREE.Mesh(new THREE.ConeGeometry(.22,.8,6),new THREE.MeshBasicM
 for(let i=0;i<3;i++){const log=new THREE.Mesh(new THREE.CylinderGeometry(.12,.14,1.05,7),barkMat);log.rotation.z=Math.PI/2;log.rotation.y=i*1.05;log.position.set(0,.27,0);camp.add(log);}
 
 const state={health:100,stamina:100,hunger:100,thirst:100,inventory:{wood:0,stone:0,berry:0,herb:0,meat:0,torch:0,spear:0,bandage:0},day:1,minutes:8*60,alive:true,started:false,paused:false,selected:0,dropSelection:'wood',hasFire:false,attacking:0,chopCooldown:0,toastTimer:0,objective:0,discoveries:0};
-const keys={};let yaw=0, pitch=.16, last=performance.now(), clockTime=0, mouseDown=false;
+const keys={};let yaw=0, pitch=.16, last=performance.now(), clockTime=0;
 const slots=[{item:'hatchet',icon:'⛏',label:'HATCHET'},{item:'spear',icon:'↗',label:'SPEAR'},{item:'torch',icon:'♨',label:'TORCH'},{item:'berry',icon:'●',label:'BERRIES'}];
 
 function toast(text){const el=$('toast');el.textContent=text;el.classList.add('show');state.toastTimer=2.5;}
@@ -146,10 +147,10 @@ function updateHUD(){
  const objective=state.objective===0?'Gather 3 wood and 2 stone to prepare for the night.':state.objective===1?'Make a campfire. The cold is coming.':state.objective===2?'Find the lookout tower to the northeast.':'The radio signal is coming from somewhere beyond the ridge.';
  $('objective-text').textContent=objective;
 }
-function startGame(){state.started=true;state.paused=false;document.querySelectorAll('.hud').forEach(e=>e.classList.remove('hidden'));$('overlay').classList.add('hidden');$('pause-screen').classList.add('hidden');$('crosshair').classList.remove('hidden');if(isMobile)$('touch-controls').classList.remove('hidden');if(!isMobile)renderer.domElement.requestPointerLock?.();updateHUD();}
+function startGame(){state.started=true;state.paused=false;document.querySelectorAll('.hud').forEach(e=>e.classList.remove('hidden'));$('overlay').classList.add('hidden');$('pause-screen').classList.add('hidden');$('touch-controls').classList.remove('hidden');updateHUD();}
 $('start-button').addEventListener('click',startGame);
-$('resume-button').addEventListener('click',()=>{state.paused=false;$('pause-screen').classList.add('hidden');if(!isMobile)renderer.domElement.requestPointerLock?.();});
-function pause(){if(!state.started||!state.alive)return;state.paused=true;$('pause-screen').classList.remove('hidden');document.exitPointerLock?.();}
+$('resume-button').addEventListener('click',()=>{state.paused=false;$('pause-screen').classList.add('hidden');});
+function pause(){if(!state.started||!state.alive)return;state.paused=true;$('pause-screen').classList.remove('hidden');}
 $('pause-button').addEventListener('click',pause);
 $('restart-button').addEventListener('click',()=>location.reload());$('try-again').addEventListener('click',()=>location.reload());
 $('map-button').addEventListener('click',()=>{$('minimap-wrap').classList.toggle('hidden');});
@@ -170,34 +171,9 @@ function craft(r){if(!canCraft(r)){toast('NOT ENOUGH MATERIALS');return;}for(con
  else {state.inventory[r.result]+=1;toast(`${r.name} CRAFTED`);}
  updateHUD();renderRecipes();}
 
-window.addEventListener('keydown',e=>{keys[e.code]=true;if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault();if(e.repeat)return;
- if(e.code==='Escape'){if(!$('craft-panel').classList.contains('hidden'))toggleCraft(false);else if(state.paused) $('resume-button').click();else pause();}
- if(e.code==='KeyC'&&state.started)toggleCraft();if(e.code==='KeyE'&&state.started)interact();
- if(e.code==='Space'&&state.started)attack();if(e.code==='KeyQ'&&state.started)dropItem();if(/^Digit[1-4]$/.test(e.code)){state.selected=Number(e.code.slice(-1))-1;updateHUD();}
-});window.addEventListener('keyup',e=>keys[e.code]=false);
-renderer.domElement.addEventListener('click',()=>{if(state.started&&!state.paused&&document.pointerLockElement!==renderer.domElement&&!isMobile)renderer.domElement.requestPointerLock?.();});
-document.addEventListener('mousemove',e=>{if(document.pointerLockElement===renderer.domElement&&state.started&&!state.paused){yaw-=e.movementX*.0024;pitch=clamp(pitch-e.movementY*.0015,-.16,.55);}});
-document.addEventListener('mousedown',e=>{if(e.button===0&&e.target===renderer.domElement&&state.started&&!state.paused){attack();}});
+// Touch-only controls.
 
-function closestProp(){let best=null,dist=3.3;for(const p of props){const d=Math.hypot(player.position.x-p.position.x,player.position.z-p.position.z);if(d<dist){dist=d;best=p;}}return best;}
-function closestTree(){let best=null,dist=4.1;for(const t of trees){const d=Math.hypot(player.position.x-t.x,player.position.z-t.z);if(d<dist){dist=d;best=t;}}return best;}
-function chopTree(tree){if(!tree||state.chopCooldown>0)return;if(state.stamina<4){toast('TOO EXHAUSTED TO SWING');return;}state.chopCooldown=.42;state.stamina=Math.max(0,state.stamina-4);tree.hp--;tree.mesh.rotation.z=(3+Math.ceil(tree.scale*1.5)-tree.hp)*.012;tree.mesh.rotation.x=Math.sin(tree.hp*8)*.008;if(tree.hp>0){toast(`CHOPPING PINE · ${tree.hp} ${tree.hp===1?'HIT':'HITS'} LEFT`);updateHUD();return;}
- scene.remove(tree.mesh);const stump=new THREE.Mesh(new THREE.CylinderGeometry(.3*tree.scale,.42*tree.scale,.34*tree.scale,7),barkMat);stump.position.set(tree.x,heightAt(tree.x,tree.z)+.17*tree.scale,tree.z);stump.rotation.x=.06;stump.castShadow=true;scene.add(stump);trees.splice(trees.indexOf(tree),1);const wood=2+Math.floor(tree.scale*1.5);addResource('wood',tree.x,tree.z,wood);toast(`PINE FELLED · +${wood} WOOD`);updateHUD();}
-function dropItem(){if(!state.started||state.paused)return;const slotItem=slots[state.selected].item;const preferred=['berry','spear','torch'].includes(slotItem)&&state.inventory[slotItem]>0?slotItem:state.dropSelection; if(!state.inventory[preferred]){toast(`NO ${preferred.toUpperCase()} TO DROP`);return;}state.inventory[preferred]--;const x=player.position.x+Math.sin(yaw)*1.25,z=player.position.z-Math.cos(yaw)*1.25;addResource(preferred,x,z,1);toast(`DROPPED 1 ${resourceSpecs[preferred]?.name.toUpperCase()||preferred.toUpperCase()}`);updateHUD();}
-function interact(){if(state.paused||!state.started)return;
- const p=closestProp();if(p){const {type,count}=p.userData;state.inventory[type]=(state.inventory[type]||0)+count;scene.remove(p);props.splice(props.indexOf(p),1);toast(`+${count} ${resourceSpecs[type].name.toUpperCase()}`);updateHUD();if(state.objective===0&&state.inventory.wood>=3&&state.inventory.stone>=2)state.objective=1;return;}
- const tree=closestTree();if(tree){chopTree(tree);return;}
- const d=Math.hypot(player.position.x+47,player.position.z+63);if(d<22){state.thirst=Math.min(100,state.thirst+34);toast('FRESH WATER · THIRST RESTORED');return;}
- if(Math.hypot(player.position.x+5,player.position.z-4)<3.5){if(state.hasFire){state.health=Math.min(100,state.health+14);state.stamina=100;toast('YOU REST BY THE FIRE · +HEALTH');}else toast('A CAMPFIRE COULD KEEP YOU ALIVE');return;}
- const td=Math.hypot(player.position.x-towerX,player.position.z-towerZ);if(td<6){if(state.objective<3)state.objective=3;state.discoveries++;state.health=Math.min(100,state.health+8);toast('LOOKOUT REACHED · SIGNAL TO THE NORTH');return;}
- toast('NOTHING TO USE HERE');
-}
-function attack(){if(!state.started||state.paused||state.attacking>0)return;state.attacking=.28;const hasSpear=state.inventory.spear>0&&state.selected===1;const range=hasSpear?3.35:2.25;const damage=hasSpear?47:27;let victim=null,best=range;
- for(const en of entities){if(!en.alive)continue;const dx=en.mesh.position.x-player.position.x,dz=en.mesh.position.z-player.position.z,d=Math.hypot(dx,dz);if(d<best){const dot=(dx*Math.sin(yaw)-dz*Math.cos(yaw))/Math.max(d,.01);if(dot>.05){best=d;victim=en;}}}
- if(victim){victim.hp-=damage;victim.mesh.userData.hit=1;victim.mesh.position.x+=Math.sin(yaw)*.7;victim.mesh.position.z-=Math.cos(yaw)*.7;if(victim.hp<=0){victim.alive=false;scene.remove(victim.mesh);if(victim.kind==='deer'||victim.kind==='wolf'){state.inventory.meat+=2;toast('GAME · +2 RAW MEAT');}else{state.inventory.herb+=1;toast('INFECTED · +1 MEDICINAL HERB');}updateHUD();}else toast(victim.kind==='zombie'?'HIT · IT’S STILL COMING':'A CLEAN HIT');}
-}
-
-// Touch joystick and action buttons mirror the keyboard controls.
+// Touch joystick and action buttons provide movement and actions.
 if(isMobile){
  let pad=$('move-pad'),knob=$('joystick-knob'),touchOrigin=null;
  const resetJoystick=()=>{touchOrigin=null;knob.style.transform='translate(-50%, -50%)';keys.KeyW=keys.KeyS=keys.KeyA=keys.KeyD=false;};
@@ -236,7 +212,7 @@ function updateEntities(dt){
  if($('player-state').textContent==='UNDER ATTACK'&&entities.every(e=>!e.alive||e.kind!=='zombie'||Math.hypot(e.mesh.position.x-player.position.x,e.mesh.position.z-player.position.z)>2.3))$('player-state').textContent='SURVIVOR';
 }
 function updatePlayer(dt){
- const f=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0),s=(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0);const moving=f!==0||s!==0;
+ const f=(keys.KeyW?1:0)-(keys.KeyS?1:0),s=(keys.KeyD?1:0)-(keys.KeyA?1:0);const moving=f!==0||s!==0;
  const running=(keys.ShiftLeft||keys.ShiftRight)&&state.stamina>1&&moving;const speed=running?7.2:4.1;
  if(moving){const len=Math.hypot(f,s),forwardX=Math.sin(yaw),forwardZ=-Math.cos(yaw),rightX=Math.cos(yaw),rightZ=Math.sin(yaw);const mx=(forwardX*f+rightX*s)/len,mz=(forwardZ*f+rightZ*s)/len;player.position.x+=mx*speed*dt;player.position.z+=mz*speed*dt;player.rotation.y=Math.atan2(mx,-mz);}
  player.position.x=clamp(player.position.x,-WORLD/2+4,WORLD/2-4);player.position.z=clamp(player.position.z,-WORLD/2+4,WORLD/2-4);player.position.y=heightAt(player.position.x,player.position.z);
@@ -260,8 +236,8 @@ function updateWorld(dt){
  if(state.toastTimer>0){state.toastTimer-=dt;if(state.toastTimer<=0)$('toast').classList.remove('show');}
  setObjectiveProgress();
 }
-function getPrompt(){const p=closestProp();if(p){const r=resourceSpecs[p.userData.type];return `<kbd>E</kbd> PICK UP ${r.name.toUpperCase()}`;}const tree=closestTree();if(tree)return `<kbd>E</kbd> CHOP PINE · ${tree.hp} HITS <span class="prompt-hint">Q DROP ITEM</span>`;if(Math.hypot(player.position.x+47,player.position.z+63)<22)return '<kbd>E</kbd> DRINK FROM THE LAKE';if(Math.hypot(player.position.x+5,player.position.z-4)<3.5)return state.hasFire?'<kbd>E</kbd> REST BY THE FIRE':'<kbd>E</kbd> EXAMINE FIRE PIT';if(Math.hypot(player.position.x-towerX,player.position.z-towerZ)<6)return '<kbd>E</kbd> SEARCH THE LOOKOUT';return '';}
-function loop(now){requestAnimationFrame(loop);const dt=Math.min((now-last)/1000,.05);last=now;clockTime+=dt;if(state.started&&state.alive&&!state.paused){updatePlayer(dt);updateEntities(dt);updateWorld(dt);const p=getPrompt();$('prompt').innerHTML=p;$('prompt').classList.toggle('visible',!!p);$('coordinates').textContent=`${Math.round(player.position.x)} · ${Math.round(player.position.z)}`;if(Math.floor(clockTime*3)!==Math.floor((clockTime-dt)*3)){updateHUD();if(!$('craft-panel').classList.contains('hidden'))renderRecipes();}if(Math.floor(clockTime*2)!==Math.floor((clockTime-dt)*2))drawMap();if(state.health<=0){state.alive=false;$('death-message').textContent=state.thirst<=0?'The thirst got you before the dark did.':'The wilderness is unforgiving. Your journey lasted '+Math.floor(state.minutes/60)+' hours.';$('game-over').classList.remove('hidden');document.exitPointerLock?.();}}
+function getPrompt(){const p=closestProp();if(p){const r=resourceSpecs[p.userData.type];return `USE · PICK UP ${r.name.toUpperCase()}`;}const tree=closestTree();if(tree)return `USE · CHOP PINE · ${tree.hp} HITS <span class="prompt-hint">DROP WITH THE DROP ACTION</span>`;if(Math.hypot(player.position.x+47,player.position.z+63)<22)return 'USE · DRINK FROM THE LAKE';if(Math.hypot(player.position.x+5,player.position.z-4)<3.5)return state.hasFire?'USE · REST BY THE FIRE':'USE · EXAMINE FIRE PIT';if(Math.hypot(player.position.x-towerX,player.position.z-towerZ)<6)return 'USE · SEARCH THE LOOKOUT';return '';}
+function loop(now){requestAnimationFrame(loop);const dt=Math.min((now-last)/1000,.05);last=now;clockTime+=dt;if(state.started&&state.alive&&!state.paused){updatePlayer(dt);updateEntities(dt);updateWorld(dt);const p=getPrompt();$('prompt').innerHTML=p;$('prompt').classList.toggle('visible',!!p);$('coordinates').textContent=`${Math.round(player.position.x)} · ${Math.round(player.position.z)}`;if(Math.floor(clockTime*3)!==Math.floor((clockTime-dt)*3)){updateHUD();if(!$('craft-panel').classList.contains('hidden'))renderRecipes();}if(Math.floor(clockTime*2)!==Math.floor((clockTime-dt)*2))drawMap();if(state.health<=0){state.alive=false;$('death-message').textContent=state.thirst<=0?'The thirst got you before the dark did.':'The wilderness is unforgiving. Your journey lasted '+Math.floor(state.minutes/60)+' hours.';$('game-over').classList.remove('hidden');}}
  renderer.render(scene,camera);}
 requestAnimationFrame(loop);
 window.addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.7));});
