@@ -1,0 +1,12 @@
+
+/* Mobile touch controls */
+body.mobile #touch-controls{position:absolute;left:0;right:0;bottom:0;height:190px;z-index:8;pointer-events:none}
+body.mobile #move-pad{position:absolute;left:24px;bottom:28px;width:126px;height:126px;border-radius:50%;border:2px solid rgba(238,233,217,.28);background:rgba(12,20,17,.34);box-shadow:inset 0 0 25px rgba(238,233,217,.06),0 8px 25px rgba(0,0,0,.22);pointer-events:auto;touch-action:none}
+body.mobile #move-pad:before{content:"";position:absolute;inset:22px;border-radius:50%;border:1px solid rgba(238,233,217,.12)}
+body.mobile #joystick-knob{position:absolute;left:50%;top:50%;width:48px;height:48px;border-radius:50%;transform:translate(-50%, -50%);background:rgba(223,140,83,.82);border:2px solid rgba(255,238,210,.55);box-shadow:0 4px 18px rgba(223,140,83,.28);transition:transform 60ms linear}
+body.mobile .touch-actions{position:absolute;right:22px;bottom:28px;width:170px;height:126px;pointer-events:none}
+body.mobile .touch-actions button{position:absolute;border-radius:50%;border:1px solid rgba(238,233,217,.28);background:rgba(14,22,19,.68);color:var(--cream);font:10px 'DM Mono',monospace;letter-spacing:.8px;pointer-events:auto;touch-action:none;box-shadow:0 5px 18px rgba(0,0,0,.25)}
+body.mobile .touch-actions [data-action="attack"]{width:68px;height:68px;right:58px;top:0}
+body.mobile .touch-actions [data-action="interact"]{width:58px;height:58px;right:0;bottom:0}
+body.mobile .touch-actions [data-action="run"]{width:58px;height:58px;left:0;bottom:8px}
+@media (pointer: coarse),(max-width:760px){body.mobile #touch-controls{display:block!important}}
