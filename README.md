@@ -1,6 +1,6 @@
 # Flat.
 
-A barebone first-person game set on an endless, perfectly flat checkerboard world. There is nothing to collect, nowhere to be, and no edge to reach — just walk.
+A barebone first-person game set on an endless, perfectly flat meadow. The ground is a seamless dirt-and-leaf-litter texture scattered with pebbles, sticks and fallen leaves, and tufts of grass grow in natural clumps with worn bare patches between them. There is nothing to collect, nowhere to be, and no edge to reach — just walk.
 
 ## Play
 
@@ -25,9 +25,10 @@ The walk is endless. Distance walked is shown in the HUD, the pause screen shows
 
 - `index.html` — title screen, pause screen, HUD, and touch controls.
 - `styles.css` — responsive layout, safe-area handling, touch controls, reduced-motion support.
-- `game.js` — a single full-screen WebGL 2 pass that ray-casts an infinite plane with anti-aliased checker tiles, distance haze, and a procedural sky. No libraries, textures, or 3D models are used.
+- `game.js` — WebGL 2 renderer. One full-screen pass ray-casts the infinite flat ground with fog, a procedural sky and a sun, and writes its real depth. Grass is then drawn on top as instanced 3D blades: each layer is a tile of tufts built once at start-up, repeated in whole periods around the camera and faded out before it wraps, so the meadow is world-anchored and endless. Blades bend, taper and sway in the wind.
+- `textures/ground.png` — a seamless 1024×1024 ground texture (dirt, fallen leaves, gravel and sticks), tiled with mipmaps and anisotropic filtering (or a negative LOD bias on software renderers) and broken up by slow colour drift.
 
-Desktop play captures the mouse with Pointer Lock; if that is blocked, drag-to-look takes over automatically. On touch devices the game swaps in an on-screen joystick and jump button.
+No libraries or 3D models are used. Desktop play captures the mouse with Pointer Lock; if that is blocked, drag-to-look takes over automatically. On touch devices the game swaps in an on-screen joystick and jump button. On software rasterisers (llvmpipe, SwiftShader) the backing resolution is capped and anisotropic filtering is skipped to keep the walk fluid; the wind is stilled when reduced motion is requested.
 
 <!-- omgithub:readme:start -->
 ## 🚀 Build, play, and remix with OMGithub
