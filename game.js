@@ -46,39 +46,111 @@ const jumpBtn = byId('jump-btn');
 const graphicsNote = byId('graphics-note');
 const hotbar = byId('hotbar');
 const hotbarLabel = byId('hotbar-label');
-const hotbarSlots = [...document.querySelectorAll('.hotbar__slot')];
+const hotbarSlotsEl = byId('hotbar-slots');
+const inventoryBtn = byId('inventory-btn');
+const inventoryScreen = byId('inventory-screen');
+const inventoryCloseBtn = byId('inventory-close-btn');
+const inventoryGrid = byId('inventory-grid');
+const inventoryHotbar = byId('inventory-hotbar');
+const inventoryCount = byId('inventory-count');
+const inventoryEquipped = byId('inventory-equipped');
+const inventoryHint = byId('inventory-hint');
 
-const HOTBAR_ITEMS = [
-  { id: 'hands', name: 'Bare hands' },
-  { id: 'staff', name: 'Walking stick' },
-  { id: 'lantern', name: 'Storm lantern' },
-  { id: 'journal', name: 'Field journal' },
-  { id: 'pinecone', name: 'Spruce cone' },
-  { id: 'stone', name: 'River stone' },
-  { id: 'flower', name: 'Wildflower' },
-  { id: 'feather', name: 'Banded feather' },
-  { id: 'map', name: 'Trail map' },
-];
+const HOTBAR_SIZE = 9;
+const INVENTORY_SIZE = 24;
+
+const ITEM_DEFS = {
+  axe: {
+    id: 'axe',
+    name: 'Axe',
+    detail: 'Chipped stone lashed to a sturdy ash handle.',
+    icon: `<svg class="item-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M5 20.4 15.8 5.8"/>
+      <path d="M12.6 5.5c2.5-1.3 5.2-1 7.4.8-.9 1-1.4 2.1-1.5 3.5-.1.8-.2 1.6-.5 2.3-1.7-.2-3.3-.8-4.7-1.7-1.4-.9-2.2-2-2.4-3.2.2-.8.7-1.4 1.7-1.7Z"/>
+      <path d="M5.8 17.5 9.2 20" opacity=".65"/>
+      <path d="M11.4 8.8c1.2.5 2.5.8 3.8.9" opacity=".55"/>
+    </svg>`,
+  },
+  pickaxe: {
+    id: 'pickaxe',
+    name: 'Pickaxe',
+    detail: 'A twin-pointed stone pick for cracking open the ground.',
+    icon: `<svg class="item-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M5 20.4 13.9 6.4"/>
+      <path d="M3.3 10.2C7.4 5.9 12.6 4.3 17.8 5.5c1 .3 1.9.6 2.8 1.1-1.8.3-3.2.9-4.4 1.8-1.5-.7-3.2-1.1-4.9-1.2-2.9-.2-5.6.8-8 3Z"/>
+      <path d="M13.2 5.2 15 9.1M11.6 8.1l2.6.7" opacity=".6"/>
+    </svg>`,
+  },
+  knife: {
+    id: 'knife',
+    name: 'Knife',
+    detail: 'A small flint blade wrapped in leather cord.',
+    icon: `<svg class="item-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4.6 19.5 9 15.1"/>
+      <path d="M9.5 13.3C11.6 8.9 14.8 5.4 19.8 3.2c.5 2.6-.2 5.1-1.7 7.3-1.7 2.5-4 4.3-6.8 5.4l-1.8-2.6Z"/>
+      <path d="M8.3 12.8 11.6 15.6"/>
+      <path d="M5.7 17.2 7.7 19.1M7.1 15.8 9.1 17.7" opacity=".62"/>
+    </svg>`,
+  },
+};
+
+const hotbarItems = new Array(HOTBAR_SIZE).fill(null);
+const inventoryItems = new Array(INVENTORY_SIZE).fill(null);
 let selectedSlot = 0;
 let lastHotbarWheel = -Infinity;
 
+function getSelectedItem() {
+  const id = hotbarItems[selectedSlot];
+  return id ? ITEM_DEFS[id] : null;
+}
+
+function renderHotbar() {
+  hotbarSlotsEl.innerHTML = hotbarItems.map((itemId, index) => {
+    const item = itemId ? ITEM_DEFS[itemId] : null;
+    const name = item ? item.name : 'Empty';
+    const selected = index === selectedSlot;
+    return `<button class="hotbar__slot${selected ? ' is-selected' : ''}${item ? '' : ' is-empty'}" type="button" data-slot="${index}" aria-label="Slot ${index + 1}: ${name}" aria-pressed="${selected}" title="${name} (${index + 1})">
+      <span class="hotbar__key" aria-hidden="true">${index + 1}</span>
+      ${item ? `<span class="hotbar__icon" aria-hidden="true">${item.icon}</span>` : ''}
+    </button>`;
+  }).join('');
+}
+
+function refreshHotbarSelectionUI() {
+  const slots = hotbarSlotsEl.children;
+  for (let i = 0; i < slots.length; i++) {
+    const active = i === selectedSlot;
+    slots[i].classList.toggle('is-selected', active);
+    slots[i].setAttribute('aria-pressed', active ? 'true' : 'false');
+  }
+}
+
 function selectSlot(index, animate = true) {
-  const count = HOTBAR_ITEMS.length;
-  const next = ((index % count) + count) % count;
+  const next = ((index % HOTBAR_SIZE) + HOTBAR_SIZE) % HOTBAR_SIZE;
   const changed = next !== selectedSlot;
   selectedSlot = next;
-  for (let i = 0; i < hotbarSlots.length; i++) {
-    const slot = hotbarSlots[i];
-    const active = i === next;
-    slot.classList.toggle('is-selected', active);
-    slot.setAttribute('aria-pressed', active ? 'true' : 'false');
-  }
-  hotbarLabel.textContent = HOTBAR_ITEMS[next].name;
+  refreshHotbarSelectionUI();
+  const item = getSelectedItem();
+  hotbarLabel.textContent = item ? item.name : 'Empty slot';
+  hotbarLabel.classList.toggle('is-empty', !item);
   if (animate && changed) {
     hotbarLabel.classList.remove('is-changing');
     void hotbarLabel.offsetWidth;
     hotbarLabel.classList.add('is-changing');
   }
+  if (state === 'inventory') syncInventoryUI();
+}
+
+function resetLoadout() {
+  hotbarItems.fill(null);
+  inventoryItems.fill(null);
+  hotbarItems[0] = 'axe';
+  hotbarItems[1] = 'pickaxe';
+  hotbarItems[2] = 'knife';
+  selectedSlot = 0;
+  renderHotbar();
+  selectSlot(0, false);
+  if (state === 'inventory') renderInventory();
 }
 
 /* --------------------------------------------------------------------------
@@ -1790,8 +1862,12 @@ const BODY_COLORS = {
   leafLight: [0.39, 0.55, 0.25],
   petal: [0.97, 0.94, 0.85],
   pollen: [0.97, 0.75, 0.25],
-  stone: [0.47, 0.52, 0.54],
-  stoneLight: [0.64, 0.68, 0.66],
+  stone: [0.40, 0.45, 0.43],
+  stoneDark: [0.25, 0.30, 0.29],
+  stoneLight: [0.62, 0.67, 0.64],
+  edge: [0.84, 0.87, 0.82],
+  rope: [0.72, 0.55, 0.30],
+  ropeDark: [0.42, 0.29, 0.15],
   feather: [0.93, 0.90, 0.81],
   featherDark: [0.16, 0.22, 0.29],
   rust: [0.76, 0.34, 0.18],
@@ -2072,173 +2148,83 @@ function solveLegIK(hip, forwardOffset, lift, side) {
   };
 }
 
-// Builds the selected item around the right palm. `grip` is the palm centre
-// and `fore` the unit forearm direction, both in body-local space.
-function pushHeldItem(out, rig, itemId, grip, fore, time, groundY = 0) {
-  if (itemId === 'hands') return;
+// Builds a held tool around the right palm. `grip` is the palm centre and
+// `fore` the unit forearm direction, both in view-local space.
+function pushHeldItem(out, rig, itemId, grip, fore, time) {
+  const C = BODY_COLORS;
+  const sway = reduceMotion
+    ? 0
+    : Math.sin(time * 1.3) * 0.006 + Math.sin(player.bobPhase) * 0.014 * clamp(player.strideAmount, 0, 1.2);
+  const origin = [grip[0] - 0.008, grip[1] - 0.006, grip[2] - 0.014];
 
-  if (itemId === 'staff') {
-    // The stick stays planted on the ground while the hand rides the bob.
-    const dl = Math.hypot(0.13, 0.42, 1.86);
-    const dir = [-0.13 / dl, 1.86 / dl, -0.42 / dl];
-    const drop = clamp((grip[1] - groundY - 0.032) / dir[1], 0.35, 2.4);
-    const bottom = [grip[0] - dir[0] * drop, grip[1] - dir[1] * drop, grip[2] - dir[2] * drop];
-    const top = [grip[0] + dir[0] * 0.22, grip[1] + dir[1] * 0.22, grip[2] + dir[2] * 0.22];
-    pushRigSegment(out, rig, bottom, top, 0.032, 0.032, BODY_COLORS.wood);
-    // Leather wraps either side of the grip and a small turned knob at the crown.
-    const wrapA = [grip[0] - dir[0] * 0.07, grip[1] - dir[1] * 0.07, grip[2] - dir[2] * 0.07];
-    const wrapB = [grip[0] + dir[0] * 0.075, grip[1] + dir[1] * 0.075, grip[2] + dir[2] * 0.075];
-    pushRigSegment(out, rig, wrapA, wrapB, 0.042, 0.042, BODY_COLORS.woodDark);
-    const bandA = [wrapA[0] - dir[0] * 0.03, wrapA[1] - dir[1] * 0.03, wrapA[2] - dir[2] * 0.03];
-    pushRigSegment(out, rig, bandA, wrapA, 0.045, 0.045, BODY_COLORS.brass);
-    const knobBase = [top[0] - dir[0] * 0.028, top[1] - dir[1] * 0.028, top[2] - dir[2] * 0.028];
-    const knobTop = [top[0] + dir[0] * 0.008, top[1] + dir[1] * 0.008, top[2] + dir[2] * 0.008];
-    pushRigSegment(out, rig, knobBase, knobTop, 0.04, 0.04, BODY_COLORS.brass);
-    // A cloth ribbon tied below the cap, hanging loosely beside the shaft.
-    const tie = [top[0] - dir[0] * 0.062, top[1] - dir[1] * 0.062, top[2] - dir[2] * 0.062];
-    pushRigSegment(out, rig, tie, [tie[0] - 0.028, tie[1] - 0.1, tie[2] + 0.02], 0.016, 0.02, BODY_COLORS.scarf);
-    return;
-  }
-
-  if (itemId === 'lantern') {
-    const sway = Math.sin(player.bobPhase) * 0.07 * clamp(player.strideAmount, 0, 1.2)
-      + (reduceMotion ? 0 : Math.sin(time * 1.7) * 0.022);
-    const frame = rigAxes(sway * 0.7, 0, sway * 0.32);
-    const origin = [grip[0] - 0.108, grip[1] + 0.104, grip[2] - 0.03];
-    const C = BODY_COLORS;
-    pushItemBox(out, rig, origin, frame, 0, 0.04, 0, 0.142, 0.026, 0.026, C.iron);
-    pushItemBox(out, rig, origin, frame, -0.063, -0.024, 0, 0.024, 0.132, 0.026, C.iron);
-    pushItemBox(out, rig, origin, frame, 0.063, -0.024, 0, 0.024, 0.132, 0.026, C.iron);
-    pushItemBox(out, rig, origin, frame, 0, -0.098, 0, 0.172, 0.038, 0.172, C.iron);
-    pushItemBox(out, rig, origin, frame, 0, -0.073, 0, 0.096, 0.026, 0.096, C.iron);
-    pushItemBox(out, rig, origin, frame, 0, -0.3, 0, 0.162, 0.042, 0.162, C.iron);
-    pushItemBox(out, rig, origin, frame, 0, -0.326, 0, 0.12, 0.022, 0.12, C.iron);
-    for (const px of [-0.065, 0.065]) {
-      for (const pz of [-0.065, 0.065]) {
-        pushItemBox(out, rig, origin, frame, px, -0.2, pz, 0.026, 0.182, 0.026, C.iron);
-      }
+  const pushHandle = (frame, topY, gripBaseColor) => {
+    pushItemBox(out, rig, origin, frame, 0, topY - 0.135, 0, 0.038, (topY + 0.135), 0.036, C.wood);
+    pushItemBox(out, rig, origin, frame, 0.018, topY - 0.14, 0.004, 0.008, topY + 0.09, 0.03, C.woodLight);
+    pushItemBox(out, rig, origin, frame, 0, -0.135, 0, 0.046, 0.034, 0.044, C.woodDark);
+    pushItemBox(out, rig, origin, frame, 0, 0.025, 0.002, 0.05, 0.16, 0.046, gripBaseColor);
+    for (const wrapY of [-0.02, 0.02, 0.06, 0.1]) {
+      pushItemBox(out, rig, origin, frame, 0, wrapY, 0.006, 0.052, 0.014, 0.05, C.rope);
     }
-    pushItemBox(out, rig, origin, frame, 0, -0.2, 0, 0.108, 0.15, 0.108, C.glowWarm, 0.78);
-    pushItemBox(out, rig, origin, frame, 0, -0.197, 0, 0.042, 0.074, 0.042, C.glowHot, 1.0);
+  };
+
+  if (itemId === 'axe') {
+    const frame = rigAxes(-0.34 + sway * 0.4, 0.12, 0.38 + sway);
+    const topY = 0.47;
+    pushHandle(frame, topY, C.ropeDark);
+
+    // Lashings bind the stone head to the split handle.
+    pushItemBox(out, rig, origin, frame, 0, topY - 0.025, 0, 0.058, 0.02, 0.056, C.rope);
+    pushItemBox(out, rig, origin, frame, 0, topY - 0.055, 0, 0.058, 0.02, 0.056, C.rope);
+    pushItemBox(out, rig, origin, frame, 0, topY - 0.082, 0, 0.058, 0.018, 0.056, C.ropeDark);
+
+    // The head is kept close to upright in view space so the cutting edge reads clearly.
+    const headOrigin = rigFramePoint(origin, frame, 0, topY, 0);
+    const headFrame = rigAxes(-0.34 + sway * 0.3, 0.12, 0.05 + sway * 0.3);
+    pushItemBox(out, rig, headOrigin, headFrame, 0, 0, 0, 0.072, 0.126, 0.064, C.stoneDark);
+    pushItemBox(out, rig, headOrigin, headFrame, -0.06, 0.008, 0.004, 0.08, 0.15, 0.054, C.stone);
+    pushItemBox(out, rig, headOrigin, headFrame, -0.108, 0.012, 0.008, 0.074, 0.178, 0.04, C.stone);
+    pushItemBox(out, rig, headOrigin, headFrame, -0.148, 0.006, 0.012, 0.05, 0.172, 0.028, C.stoneLight);
+    pushItemBox(out, rig, headOrigin, headFrame, -0.178, 0, 0.014, 0.024, 0.154, 0.02, C.edge, 0.06);
+    pushItemBox(out, rig, headOrigin, headFrame, 0.054, 0, 0, 0.052, 0.094, 0.058, C.stoneLight);
+    pushItemBox(out, rig, headOrigin, headFrame, 0.084, -0.004, 0, 0.02, 0.072, 0.05, C.stoneDark);
     return;
   }
 
-  if (itemId === 'journal') {
-    const frame = rigAxes(-0.46, 0.26, -0.12);
-    const origin = [grip[0] - 0.045, grip[1] + 0.075, grip[2] - 0.03];
-    const C = BODY_COLORS;
-    pushItemBox(out, rig, origin, frame, 0, 0, -0.02, 0.188, 0.252, 0.022, C.mossDark);
-    pushItemBox(out, rig, origin, frame, 0, 0, 0.002, 0.176, 0.238, 0.032, C.paper);
-    pushItemBox(out, rig, origin, frame, 0, 0, 0.022, 0.188, 0.252, 0.022, C.moss);
-    pushItemBox(out, rig, origin, frame, -0.089, 0, 0.001, 0.03, 0.252, 0.076, C.mossDark);
-    pushItemBox(out, rig, origin, frame, 0.052, 0, 0.036, 0.018, 0.205, 0.008, C.brass);
-    pushItemBox(out, rig, origin, frame, -0.018, 0.036, 0.036, 0.072, 0.056, 0.008, C.paper);
-    pushItemBox(out, rig, origin, frame, -0.018, 0.036, 0.04, 0.046, 0.012, 0.006, C.mossDark);
-    pushItemBox(out, rig, origin, frame, 0.014, -0.156, 0.03, 0.024, 0.074, 0.009, C.rust);
-    return;
-  }
+  if (itemId === 'pickaxe') {
+    const frame = rigAxes(-0.32 + sway * 0.4, 0.14, 0.34 + sway);
+    const topY = 0.465;
+    pushHandle(frame, topY, C.ropeDark);
 
-  if (itemId === 'pinecone') {
-    const frame = rigAxes(-0.08, 0.35, 0.14);
-    const origin = [grip[0] - 0.01, grip[1] + 0.074, grip[2] - 0.036];
-    const C = BODY_COLORS;
-    pushItemBox(out, rig, origin, frame, 0, 0.108, 0, 0.026, 0.056, 0.026, C.woodDark);
-    pushItemBox(out, rig, origin, frame, 0, 0, 0, 0.07, 0.158, 0.07, C.woodDark);
-    const tiers = [
-      { y: -0.058, r: 0.038, w: 0.074, h: 0.06, c: C.wood },
-      { y: -0.008, r: 0.045, w: 0.082, h: 0.064, c: C.woodLight },
-      { y: 0.042, r: 0.036, w: 0.07, h: 0.062, c: C.wood },
-    ];
-    for (let t = 0; t < tiers.length; t++) {
-      const tier = tiers[t];
-      for (let k = 0; k < 4; k++) {
-        const angle = k * (Math.PI / 2) + t * (Math.PI / 4);
-        const outer = rotateRigAxes(frame, 0, angle, 0);
-        pushItemBox(out, rig, origin, outer, 0, tier.y, tier.r, tier.w, tier.h, 0.054, tier.c);
-      }
+    pushItemBox(out, rig, origin, frame, 0, topY - 0.022, 0, 0.06, 0.02, 0.058, C.rope);
+    pushItemBox(out, rig, origin, frame, 0, topY - 0.052, 0, 0.06, 0.02, 0.058, C.rope);
+    pushItemBox(out, rig, origin, frame, 0, topY - 0.08, 0, 0.06, 0.018, 0.058, C.ropeDark);
+
+    const headOrigin = rigFramePoint(origin, frame, 0, topY, 0);
+    const headFrame = rigAxes(-0.3 + sway * 0.3, 0.14, 0.02 + sway * 0.3);
+    pushItemBox(out, rig, headOrigin, headFrame, 0, 0.01, 0, 0.078, 0.108, 0.064, C.stoneDark);
+    for (const side of [-1, 1]) {
+      pushItemBox(out, rig, headOrigin, headFrame, side * 0.072, 0.018, 0.002, 0.088, 0.08, 0.054, C.stone);
+      pushItemBox(out, rig, headOrigin, headFrame, side * 0.132, 0.002, 0.004, 0.082, 0.068, 0.046, C.stone);
+      pushItemBox(out, rig, headOrigin, headFrame, side * 0.184, -0.028, 0.006, 0.072, 0.058, 0.038, C.stoneLight);
+      pushItemBox(out, rig, headOrigin, headFrame, side * 0.23, -0.07, 0.008, 0.056, 0.052, 0.03, C.stoneLight);
+      pushItemBox(out, rig, headOrigin, headFrame, side * 0.264, -0.118, 0.01, 0.032, 0.064, 0.022, C.edge, 0.06);
     }
-    pushItemBox(out, rig, origin, frame, 0, 0.088, 0, 0.044, 0.05, 0.044, C.woodLight);
-    pushItemBox(out, rig, origin, frame, 0, -0.09, 0, 0.036, 0.038, 0.036, C.woodDark);
     return;
   }
 
-  if (itemId === 'stone') {
-    const frame = rigAxes(0.16, 0.32, -0.22);
-    const origin = [grip[0] - 0.005, grip[1] + 0.058, grip[2] - 0.035];
-    const C = BODY_COLORS;
-    pushItemBox(out, rig, origin, frame, 0, 0, 0, 0.152, 0.1, 0.178, C.stone);
-    pushItemBox(out, rig, origin, frame, 0, 0.032, 0.02, 0.108, 0.044, 0.116, C.stoneLight);
-    pushItemBox(out, rig, origin, frame, -0.03, 0.045, 0.035, 0.042, 0.018, 0.05, C.feather);
-    return;
-  }
-
-  if (itemId === 'flower') {
-    const C = BODY_COLORS;
-    const anchor = [grip[0] + 0.005, grip[1], grip[2] - 0.025];
-    const base = [anchor[0], anchor[1] - 0.07, anchor[2] + 0.016];
-    const mid = [anchor[0] - 0.012, anchor[1] + 0.14, anchor[2] - 0.022];
-    const top = [anchor[0] - 0.036, anchor[1] + 0.29, anchor[2] - 0.07];
-    pushRigSegment(out, rig, base, mid, 0.024, 0.024, C.leaf);
-    pushRigSegment(out, rig, mid, top, 0.022, 0.022, C.leaf);
-    pushRigSegment(out, rig, mid, [mid[0] - 0.088, mid[1] + 0.052, mid[2] - 0.004], 0.046, 0.02, C.leafLight);
-    const leafBase = [mid[0], mid[1] + 0.042, mid[2]];
-    pushRigSegment(out, rig, leafBase, [leafBase[0] + 0.076, leafBase[1] + 0.04, leafBase[2] + 0.006], 0.042, 0.02, C.leafLight);
-    const flowerFrame = rigAxes(-0.38, 0.18, 0.15);
-    for (let k = 0; k < 6; k++) {
-      const petalFrame = rotateRigAxes(flowerFrame, 0, 0, k * (Math.PI / 3));
-      const petalColor = k % 2 === 0 ? C.petal : [0.92, 0.88, 0.79];
-      pushItemBox(out, rig, top, petalFrame, 0, 0.044, 0, 0.062, 0.038, 0.02, petalColor);
+  if (itemId === 'knife') {
+    const frame = rigAxes(-0.22 + sway * 0.3, 0.1, 0.6 + sway);
+    pushItemBox(out, rig, origin, frame, 0, 0, 0, 0.042, 0.15, 0.04, C.ropeDark);
+    pushItemBox(out, rig, origin, frame, 0, -0.074, 0, 0.046, 0.024, 0.044, C.woodDark);
+    for (const wrapY of [-0.035, 0.004, 0.043]) {
+      pushItemBox(out, rig, origin, frame, 0, wrapY, 0.006, 0.046, 0.014, 0.044, C.rope);
     }
-    pushItemBox(out, rig, top, flowerFrame, 0, 0, 0.013, 0.044, 0.044, 0.032, C.pollen);
-    return;
-  }
-
-  if (itemId === 'feather') {
-    const frame = rigAxes(-0.1, 0.24, 0.26);
-    const origin = [grip[0], grip[1] - 0.055, grip[2] - 0.02];
-    const C = BODY_COLORS;
-    pushItemBox(out, rig, origin, frame, 0, 0.13, 0, 0.017, 0.32, 0.017, C.brass);
-    const tiers = [
-      { x: -0.004, y: 0.055, w: 0.058, h: 0.062, c: C.feather },
-      { x: -0.008, y: 0.103, w: 0.098, h: 0.072, c: C.feather },
-      { x: -0.008, y: 0.154, w: 0.11, h: 0.074, c: C.feather },
-      { x: -0.003, y: 0.204, w: 0.092, h: 0.072, c: C.feather },
-      { x: 0.004, y: 0.25, w: 0.07, h: 0.068, c: C.featherDark },
-      { x: 0.01, y: 0.286, w: 0.046, h: 0.056, c: C.featherDark },
-    ];
-    for (const tier of tiers) {
-      pushItemBox(out, rig, origin, frame, tier.x, tier.y, 0.002, tier.w, tier.h, 0.024, tier.c);
-    }
-    pushItemBox(out, rig, origin, frame, -0.003, 0.221, 0.003, 0.09, 0.013, 0.028, C.featherDark);
-    pushItemBox(out, rig, origin, frame, 0, 0.15, 0.014, 0.008, 0.295, 0.008, C.brass);
-    return;
-  }
-
-  if (itemId === 'map') {
-    const frame = rigAxes(-0.36, 0.24, 0.08);
-    const origin = [grip[0] - 0.04, grip[1] + 0.065, grip[2] - 0.032];
-    const C = BODY_COLORS;
-    const panels = [
-      { x: -0.078, z: 0.012, c: C.paper },
-      { x: 0, z: -0.005, c: C.paperShade },
-      { x: 0.078, z: 0.012, c: C.paper },
-    ];
-    for (const panel of panels) {
-      pushItemBox(out, rig, origin, frame, panel.x, 0, panel.z, 0.076, 0.235, 0.016, panel.c);
-    }
-    // Forest clumps, a dotted trail and a destination cross.
-    pushItemBox(out, rig, origin, frame, -0.082, 0.05, 0.025, 0.044, 0.062, 0.008, C.moss);
-    pushItemBox(out, rig, origin, frame, -0.062, -0.02, 0.025, 0.032, 0.042, 0.008, C.leaf);
-    pushItemBox(out, rig, origin, frame, -0.078, -0.07, 0.025, 0.024, 0.015, 0.008, C.rust);
-    pushItemBox(out, rig, origin, frame, -0.006, -0.032, 0.007, 0.022, 0.015, 0.008, C.rust);
-    pushItemBox(out, rig, origin, frame, 0.012, 0.012, 0.007, 0.022, 0.015, 0.008, C.rust);
-    pushItemBox(out, rig, origin, frame, 0.062, 0.048, 0.025, 0.024, 0.015, 0.008, C.rust);
-    const crossA = rotateRigAxes(frame, 0, 0, 0.785);
-    const crossB = rotateRigAxes(frame, 0, 0, -0.785);
-    pushItemBox(out, rig, origin, crossA, 0.068, 0.075, 0.025, 0.048, 0.012, 0.008, C.rust);
-    pushItemBox(out, rig, origin, crossB, 0.068, 0.075, 0.025, 0.048, 0.012, 0.008, C.rust);
-    pushItemBox(out, rig, origin, frame, 0.07, -0.06, 0.025, 0.05, 0.009, 0.008, C.brass);
-    pushItemBox(out, rig, origin, frame, 0.07, -0.06, 0.025, 0.009, 0.05, 0.008, C.brass);
+    pushItemBox(out, rig, origin, frame, 0, 0.082, 0, 0.096, 0.018, 0.054, C.stoneDark);
+    pushItemBox(out, rig, origin, frame, 0, 0.158, 0.002, 0.064, 0.132, 0.024, C.stone);
+    pushItemBox(out, rig, origin, frame, 0, 0.224, 0.004, 0.056, 0.09, 0.022, C.stoneLight);
+    pushItemBox(out, rig, origin, frame, -0.003, 0.274, 0.006, 0.04, 0.068, 0.019, C.stoneLight);
+    pushItemBox(out, rig, origin, frame, -0.006, 0.316, 0.008, 0.022, 0.05, 0.016, C.edge, 0.06);
+    pushItemBox(out, rig, origin, frame, 0.027, 0.2, 0.012, 0.007, 0.19, 0.01, C.edge, 0.03);
   }
 }
 
@@ -2265,15 +2251,17 @@ function buildBodyInstances(pose, tanHalfFov, aspect, now) {
   const phase = player.bobPhase;
   const swing = Math.sin(phase);
   const cosPhase = Math.cos(phase);
-  const torsoX = rig.lateral * 0.82;
+  // The walker's body, hips and shoulders follow the camera's lateral head bob
+  // exactly, so the legs stay centred beneath the view at every stride.
+  const torsoX = rig.lateral;
   const torsoY = rig.eyeLift;
   const eyeY = EYE_HEIGHT + rig.eyeLift;
   const fovScale = clamp(tanHalfFov / 0.726543, 0.72, 1.4);
   const armAspect = clamp(aspect, 0.8, 2.3);
   const time = reduceMotion ? 0 : now / 1000;
   const breath = reduceMotion ? 0 : Math.sin(time * 1.45) * 0.005;
-  const heldId = HOTBAR_ITEMS[selectedSlot].id;
-  const holding = heldId !== 'hands';
+  const heldId = hotbarItems[selectedSlot];
+  const holding = heldId !== null;
 
   // The pelvis dips at full stride by exactly enough to keep the stance leg
   // planted, so IK never has to stretch or float a foot.
@@ -2284,7 +2272,7 @@ function buildBodyInstances(pose, tanHalfFov, aspect, now) {
 
   // ---- Legs ----
   for (const side of [-1, 1]) {
-    const hip = [torsoX * 0.3 + side * 0.092, hipY, hipZ];
+    const hip = [torsoX + side * 0.092, hipY, hipZ];
     const gaitForward = -side * 0.205 * gait * swing;
     const swingSide = side === -1 ? cosPhase : -cosPhase;
     const gaitLift = 0.08 * gait * Math.pow(Math.max(0, swingSide), 1.45);
@@ -2326,78 +2314,80 @@ function buildBodyInstances(pose, tanHalfFov, aspect, now) {
   const camForward = [0, sinPitch, -cosPitch];
   const camLocal = [rig.lateral, eyeY, 0];
 
+  // Arms only appear while a hotbar slot holds an item. Empty slots leave the
+  // view clear, with no floating sleeves or hands.
   let gripPoint = null;
   let foreDir = null;
-  for (const side of [-1, 1]) {
-    const shoulder = [torsoX + side * 0.235, 1.402 + torsoY, BODY_BACK + 0.004];
+  if (holding) {
+    for (const side of [-1, 1]) {
+      const shoulder = [torsoX + side * 0.235, 1.402 + torsoY, BODY_BACK + 0.004];
 
-    // Normalised screen anchors: sx in half-widths, sy in half-heights,
-    // depth in metres. This keeps the hands in view at every FOV and aspect.
-    let sx = side > 0 ? 0.44 : -0.47;
-    let sy = side > 0 ? -0.67 : -0.735;
-    let depth = side > 0 ? 0.545 : 0.52;
-    if (holding) {
-      if (side > 0) { sx = 0.405; sy = -0.5; depth = 0.565; }
-      else { sx = -0.47; sy = -0.755; depth = 0.525; }
-    }
+      // Normalised screen anchors: sx in half-widths, sy in half-heights,
+      // depth in metres. This keeps the hands in view at every FOV and aspect.
+      // The right hand sits a little lower while carrying a tool so its head
+      // has room above the grip.
+      let sx = side > 0 ? 0.43 : -0.47;
+      let sy = side > 0 ? -0.6 : -0.755;
+      let depth = side > 0 ? 0.555 : 0.525;
 
-    const armSwing = side * swing * clamp(gait, 0, 1.3);
-    const swingGain = holding && side > 0 ? 0.5 : 1;
-    depth += armSwing * 0.092 * swingGain;
-    sy -= Math.abs(armSwing) * 0.028;
-    sy += Math.sin(phase * 2 + 0.45) * 0.011 * clamp(gait, 0, 1.3);
-    sy += breath * 0.45;
-    sx += side * air * 0.05;
-    sy -= air * 0.12;
-    depth -= air * 0.03;
+      const armSwing = side * swing * clamp(gait, 0, 1.3);
+      const swingGain = side > 0 ? 0.5 : 1;
+      depth += armSwing * 0.092 * swingGain;
+      sy -= Math.abs(armSwing) * 0.028;
+      sy += Math.sin(phase * 2 + 0.45) * 0.011 * clamp(gait, 0, 1.3);
+      sy += breath * 0.45;
+      sx += side * air * 0.05;
+      sy -= air * 0.12;
+      depth -= air * 0.03;
 
-    const xc = sx * depth * tanHalfFov * armAspect;
-    const yc = sy * depth * tanHalfFov;
-    const wrist = [
-      camLocal[0] + camRight[0] * xc + camUp[0] * yc + camForward[0] * depth,
-      camLocal[1] + camRight[1] * xc + camUp[1] * yc + camForward[1] * depth,
-      camLocal[2] + camRight[2] * xc + camUp[2] * yc + camForward[2] * depth,
-    ];
-    const mixT = 0.34;
-    const elbowOut = side * (0.078 * fovScale + air * 0.05);
-    const elbowDown = 0.185 * fovScale;
-    const elbow = [
-      shoulder[0] + (wrist[0] - shoulder[0]) * mixT + camRight[0] * elbowOut - camUp[0] * elbowDown - camForward[0] * 0.022,
-      shoulder[1] + (wrist[1] - shoulder[1]) * mixT + camRight[1] * elbowOut - camUp[1] * elbowDown - camForward[1] * 0.022,
-      shoulder[2] + (wrist[2] - shoulder[2]) * mixT + camRight[2] * elbowOut - camUp[2] * elbowDown - camForward[2] * 0.022,
-    ];
+      const xc = sx * depth * tanHalfFov * armAspect;
+      const yc = sy * depth * tanHalfFov;
+      const wrist = [
+        camLocal[0] + camRight[0] * xc + camUp[0] * yc + camForward[0] * depth,
+        camLocal[1] + camRight[1] * xc + camUp[1] * yc + camForward[1] * depth,
+        camLocal[2] + camRight[2] * xc + camUp[2] * yc + camForward[2] * depth,
+      ];
+      const mixT = 0.34;
+      const elbowOut = side * (0.078 * fovScale + air * 0.05);
+      const elbowDown = 0.185 * fovScale;
+      const elbow = [
+        shoulder[0] + (wrist[0] - shoulder[0]) * mixT + camRight[0] * elbowOut - camUp[0] * elbowDown - camForward[0] * 0.022,
+        shoulder[1] + (wrist[1] - shoulder[1]) * mixT + camRight[1] * elbowOut - camUp[1] * elbowDown - camForward[1] * 0.022,
+        shoulder[2] + (wrist[2] - shoulder[2]) * mixT + camRight[2] * elbowOut - camUp[2] * elbowDown - camForward[2] * 0.022,
+      ];
 
-    pushRigSegment(out, rig, shoulder, elbow, 0.14, 0.148, BODY_COLORS.jacket);
-    pushRigSegment(out, rig, elbow, wrist, 0.115, 0.126, BODY_COLORS.jacket);
+      pushRigSegment(out, rig, shoulder, elbow, 0.14, 0.148, BODY_COLORS.jacket);
+      pushRigSegment(out, rig, elbow, wrist, 0.115, 0.126, BODY_COLORS.jacket);
 
-    const fdx = wrist[0] - elbow[0], fdy = wrist[1] - elbow[1], fdz = wrist[2] - elbow[2];
-    const fl = Math.hypot(fdx, fdy, fdz) || 1;
-    const fore = [fdx / fl, fdy / fl, fdz / fl];
+      const fdx = wrist[0] - elbow[0], fdy = wrist[1] - elbow[1], fdz = wrist[2] - elbow[2];
+      const fl = Math.hypot(fdx, fdy, fdz) || 1;
+      const fore = [fdx / fl, fdy / fl, fdz / fl];
 
-    // Elbow patch, knit cuff and rounded hand.
-    const patchEnd = [elbow[0] + fore[0] * 0.085, elbow[1] + fore[1] * 0.085, elbow[2] + fore[2] * 0.085];
-    pushRigSegment(out, rig, elbow, patchEnd, 0.122, 0.134, BODY_COLORS.jacketDark);
-    const cuffStart = [wrist[0] - fore[0] * 0.07, wrist[1] - fore[1] * 0.07, wrist[2] - fore[2] * 0.07];
-    const cuffEnd = [wrist[0] + fore[0] * 0.005, wrist[1] + fore[1] * 0.005, wrist[2] + fore[2] * 0.005];
-    pushRigSegment(out, rig, cuffStart, cuffEnd, 0.124, 0.134, BODY_COLORS.jacketDark);
+      // Elbow patch, knit cuff and rounded hand.
+      const patchEnd = [elbow[0] + fore[0] * 0.085, elbow[1] + fore[1] * 0.085, elbow[2] + fore[2] * 0.085];
+      pushRigSegment(out, rig, elbow, patchEnd, 0.122, 0.134, BODY_COLORS.jacketDark);
+      const cuffStart = [wrist[0] - fore[0] * 0.07, wrist[1] - fore[1] * 0.07, wrist[2] - fore[2] * 0.07];
+      const cuffEnd = [wrist[0] + fore[0] * 0.005, wrist[1] + fore[1] * 0.005, wrist[2] + fore[2] * 0.005];
+      pushRigSegment(out, rig, cuffStart, cuffEnd, 0.124, 0.134, BODY_COLORS.jacketDark);
 
-    const rightHolding = holding && side > 0;
-    const handLength = rightHolding ? 0.108 : 0.12;
-    const handEnd = [wrist[0] + fore[0] * handLength, wrist[1] + fore[1] * handLength, wrist[2] + fore[2] * handLength];
-    pushRigSegment(out, rig, wrist, handEnd, rightHolding ? 0.094 : 0.08, rightHolding ? 0.104 : 0.088, BODY_COLORS.skin);
-    // Thumb resting on the inner side of the palm.
-    const palm = [wrist[0] + fore[0] * 0.06, wrist[1] + fore[1] * 0.06, wrist[2] + fore[2] * 0.06];
-    const thumbA = [palm[0] - side * 0.035, palm[1] + 0.006, palm[2] - 0.006];
-    const thumbB = [palm[0] - side * 0.052, palm[1] + 0.028, palm[2] - 0.032];
-    pushRigSegment(out, rig, thumbA, thumbB, 0.034, 0.038, BODY_COLORS.skin);
+      const rightHolding = side > 0;
+      const handLength = rightHolding ? 0.108 : 0.12;
+      const handEnd = [wrist[0] + fore[0] * handLength, wrist[1] + fore[1] * handLength, wrist[2] + fore[2] * handLength];
+      pushRigSegment(out, rig, wrist, handEnd, rightHolding ? 0.094 : 0.08, rightHolding ? 0.104 : 0.088, BODY_COLORS.skin);
+      // Thumb resting on the inner side of the palm.
+      const palm = [wrist[0] + fore[0] * 0.06, wrist[1] + fore[1] * 0.06, wrist[2] + fore[2] * 0.06];
+      const thumbA = [palm[0] - side * 0.035, palm[1] + 0.006, palm[2] - 0.006];
+      const thumbB = [palm[0] - side * 0.052, palm[1] + 0.028, palm[2] - 0.032];
+      pushRigSegment(out, rig, thumbA, thumbB, 0.034, 0.038, BODY_COLORS.skin);
 
-    if (side > 0) {
-      gripPoint = [wrist[0] + fore[0] * 0.07, wrist[1] + fore[1] * 0.07 + 0.008, wrist[2] + fore[2] * 0.07 - 0.012];
-      foreDir = fore;
+      if (side > 0) {
+        gripPoint = [wrist[0] + fore[0] * 0.07, wrist[1] + fore[1] * 0.07 + 0.008, wrist[2] + fore[2] * 0.07 - 0.012];
+        foreDir = fore;
+      }
     }
   }
 
-  if (gripPoint && foreDir) {
+  if (holding && gripPoint && foreDir) {
     const rel = [
       gripPoint[0] - camLocal[0],
       gripPoint[1] - camLocal[1],
@@ -2407,7 +2397,7 @@ function buildBodyInstances(pose, tanHalfFov, aspect, now) {
     const gripView = [dot(rel, camRight), dot(rel, camUp), -dot(rel, camForward)];
     const foreView = [dot(foreDir, camRight), dot(foreDir, camUp), -dot(foreDir, camForward)];
     const itemOut = [];
-    pushHeldItem(itemOut, { c: 1, s: 0, ox: 0, oy: 0, oz: 0 }, heldId, gripView, foreView, time, -camLocal[1]);
+    pushHeldItem(itemOut, { c: 1, s: 0, ox: 0, oy: 0, oz: 0 }, heldId, gripView, foreView, time);
     // The view-space model is placed straight into the world, matching the
     // space the limb instances were written in.
     const toWorld = (v) => [c * v[0] - s * v[2], v[1], s * v[0] + c * v[2]];
@@ -2607,7 +2597,7 @@ canvas.addEventListener('webglcontextrestored', () => {
    State
    -------------------------------------------------------------------------- */
 
-let state = 'title'; // 'title' | 'playing' | 'paused'
+let state = 'title'; // 'title' | 'playing' | 'paused' | 'inventory'
 let viewWidth = 1;
 let viewHeight = 1;
 let compassWidth = 0;
@@ -2819,6 +2809,77 @@ function blurActiveElement() {
   if (active && typeof active.blur === 'function') active.blur();
 }
 
+function syncInventoryUI() {
+  const selected = getSelectedItem();
+  const filled = inventoryItems.reduce((count, itemId) => count + (itemId ? 1 : 0), 0);
+  inventoryEquipped.textContent = selected ? selected.name : 'Empty';
+  inventoryEquipped.classList.toggle('is-empty', !selected);
+  inventoryCount.textContent = `${filled} / ${INVENTORY_SIZE}`;
+  const hotbarButtons = inventoryHotbar.children;
+  for (let i = 0; i < hotbarButtons.length; i++) {
+    const active = i === selectedSlot;
+    hotbarButtons[i].classList.toggle('is-selected', active);
+    hotbarButtons[i].setAttribute('aria-pressed', active ? 'true' : 'false');
+  }
+  inventoryHint.textContent = selected
+    ? `Hotbar slot ${selectedSlot + 1} (${selected.name}): click a pack slot to swap or stow it.`
+    : `Hotbar slot ${selectedSlot + 1} is empty: choose a hotbar slot, then click a pack slot to equip it.`;
+}
+
+function renderInventory() {
+  inventoryGrid.innerHTML = inventoryItems.map((itemId, index) => {
+    const item = itemId ? ITEM_DEFS[itemId] : null;
+    const number = String(index + 1).padStart(2, '0');
+    const name = item ? item.name : 'Empty';
+    return `<button class="inventory__slot${item ? ' is-filled' : ''}" type="button" data-inv-slot="${index}" aria-label="Pack slot ${index + 1}: ${name}" title="${item ? `${item.name} — ${item.detail}` : `Empty pack slot ${index + 1}`}">
+      <span class="inventory__slot-num" aria-hidden="true">${number}</span>
+      ${item ? `<span class="inventory__slot-icon" aria-hidden="true">${item.icon}</span><span class="inventory__slot-name" aria-hidden="true">${item.name}</span>` : ''}
+    </button>`;
+  }).join('');
+  inventoryHotbar.innerHTML = hotbarItems.map((itemId, index) => {
+    const item = itemId ? ITEM_DEFS[itemId] : null;
+    const name = item ? item.name : 'Empty';
+    return `<button class="inventory__hotbar-slot${item ? '' : ' is-empty'}" type="button" data-inv-hotbar="${index}" aria-label="Hotbar slot ${index + 1}: ${name}" aria-pressed="false" title="${name} (${index + 1})">
+      <span class="inventory__hotbar-key" aria-hidden="true">${index + 1}</span>
+      ${item ? `<span class="inventory__hotbar-icon" aria-hidden="true">${item.icon}</span>` : ''}
+    </button>`;
+  }).join('');
+  syncInventoryUI();
+}
+
+function swapInventorySlot(index) {
+  if (state !== 'inventory') return;
+  const stored = inventoryItems[index];
+  const equipped = hotbarItems[selectedSlot];
+  if (!stored && !equipped) return;
+  inventoryItems[index] = equipped;
+  hotbarItems[selectedSlot] = stored;
+  renderHotbar();
+  selectSlot(selectedSlot, true);
+  renderInventory();
+  const nextSlot = inventoryGrid.querySelector(`[data-inv-slot="${index}"]`);
+  if (nextSlot) nextSlot.focus({ preventScroll: true });
+}
+
+function openInventory() {
+  if (state !== 'playing' || settingsOpen) return;
+  state = 'inventory';
+  resetInputs();
+  releasePointerLock();
+  setHudVisible(false);
+  syncTouchControls();
+  renderInventory();
+  inventoryScreen.hidden = false;
+  inventoryCloseBtn.focus({ preventScroll: true });
+}
+
+function closeInventory() {
+  if (state !== 'inventory') return;
+  inventoryScreen.hidden = true;
+  state = 'playing';
+  enterPlayingUI();
+}
+
 /* --------------------------------------------------------------------------
    Game state transitions
    -------------------------------------------------------------------------- */
@@ -2841,6 +2902,7 @@ function applyWorldLayout(seed) {
 }
 
 function resetWalk() {
+  resetLoadout();
   player.x = 0;
   player.z = 0;
   player.yaw = 0;
@@ -3139,6 +3201,32 @@ window.addEventListener('keydown', (event) => {
     return;
   }
 
+  if (state === 'inventory') {
+    if ((event.code === 'Escape' || event.code === 'KeyI') && !event.repeat) {
+      event.preventDefault();
+      closeInventory();
+      return;
+    }
+    const packDigit = /^(?:Digit|Numpad)([1-9])$/.exec(event.code);
+    if (packDigit && !event.repeat) {
+      event.preventDefault();
+      selectSlot(Number(packDigit[1]) - 1);
+    }
+    return;
+  }
+
+  if (
+    event.code === 'KeyI' &&
+    state === 'playing' &&
+    !settingsOpen &&
+    !event.repeat &&
+    !event.ctrlKey && !event.metaKey && !event.altKey
+  ) {
+    event.preventDefault();
+    openInventory();
+    return;
+  }
+
   if (event.code === 'Enter' || event.code === 'NumpadEnter') {
     if (settingsOpen) return;
     if (state === 'title' || state === 'paused') {
@@ -3199,15 +3287,34 @@ pauseBtn.addEventListener('click', (event) => {
   event.stopPropagation();
   pauseGame();
 });
+inventoryBtn.addEventListener('click', (event) => {
+  event.stopPropagation();
+  openInventory();
+});
+inventoryCloseBtn.addEventListener('click', closeInventory);
 
-for (const slot of hotbarSlots) {
-  slot.addEventListener('click', (event) => {
-    event.stopPropagation();
-    if (state !== 'playing') return;
-    selectSlot(Number(slot.dataset.slot));
-    blurActiveElement();
-  });
-}
+inventoryGrid.addEventListener('click', (event) => {
+  const slot = event.target instanceof Element ? event.target.closest('[data-inv-slot]') : null;
+  if (!slot) return;
+  event.stopPropagation();
+  swapInventorySlot(Number(slot.dataset.invSlot));
+});
+
+inventoryHotbar.addEventListener('click', (event) => {
+  const slot = event.target instanceof Element ? event.target.closest('[data-inv-hotbar]') : null;
+  if (!slot) return;
+  event.stopPropagation();
+  selectSlot(Number(slot.dataset.invHotbar));
+});
+
+hotbarSlotsEl.addEventListener('click', (event) => {
+  const slot = event.target instanceof Element ? event.target.closest('.hotbar__slot') : null;
+  if (!slot) return;
+  event.stopPropagation();
+  if (state !== 'playing') return;
+  selectSlot(Number(slot.dataset.slot));
+  blurActiveElement();
+});
 
 window.addEventListener('wheel', (event) => {
   if (state !== 'playing' || settingsOpen) return;
@@ -3603,8 +3710,7 @@ function render(now) {
       gl.uniform3f(bodyUniforms.uLightDir, lightDir[0], lightDir[1], lightDir[2]);
       gl.uniform3f(bodyUniforms.uKeyColor, palette.key[0], palette.key[1], palette.key[2]);
       gl.uniform3f(bodyUniforms.uAmbientColor, palette.ambient[0], palette.ambient[1], palette.ambient[2]);
-      const lanternLit = HOTBAR_ITEMS[selectedSlot].id === 'lantern' ? 0.12 + 0.5 * (1 - cycle.sunVis) : 0;
-      gl.uniform3f(bodyUniforms.uBodyGlow, 1.0 * lanternLit, 0.64 * lanternLit, 0.3 * lanternLit);
+      gl.uniform3f(bodyUniforms.uBodyGlow, 0, 0, 0);
       gl.drawElementsInstanced(gl.TRIANGLES, bodyMesh.indexCount, gl.UNSIGNED_SHORT, 0, bodyMesh.instanceCount);
     }
   }
