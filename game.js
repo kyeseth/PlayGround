@@ -138,6 +138,45 @@ let moveForward=0, moveSide=0, touchRunning=false;
 const slots=[{item:'hatchet',icon:'⛏',label:'HATCHET'},{item:'spear',icon:'↗',label:'SPEAR'},{item:'torch',icon:'♨',label:'TORCH'},{item:'berry',icon:'●',label:'BERRIES'}];
 
 function toast(text){const el=$('toast');el.textContent=text;el.classList.add('show');state.toastTimer=2.5;}
+function closestProp(maxDistance=2.8){
+ let closest=null,distance=maxDistance;
+ for(const prop of props){const d=Math.hypot(prop.position.x-player.position.x,prop.position.z-player.position.z);if(d<distance){closest=prop;distance=d;}}
+ return closest;
+}
+function closestTree(maxDistance=3.5){
+ let closest=null,distance=maxDistance;
+ for(const tree of trees){const d=Math.hypot(tree.x-player.position.x,tree.z-player.position.z);if(d<distance){closest=tree;distance=d;}}
+ return closest;
+}
+function attack(){
+ if(!state.started||state.paused||!state.alive||state.attacking>0)return;
+ state.attacking=.34;
+ const target=entities.filter(en=>en.alive).sort((a,b)=>Math.hypot(a.mesh.position.x-player.position.x,a.mesh.position.z-player.position.z)-Math.hypot(b.mesh.position.x-player.position.x,b.mesh.position.z-player.position.z))[0];
+ if(!target||Math.hypot(target.mesh.position.x-player.position.x,target.mesh.position.z-player.position.z)>3.6){toast('NOTHING IN REACH');return;}
+ const weapon=slots[state.selected]?.item,hasSpear=weapon==='spear'&&state.inventory.spear>0;
+ target.hp-=hasSpear?32:weapon==='hatchet'?22:9;
+ toast(target.hp<=0?(target.kind==='zombie'?'THREAT ELIMINATED':'GAME · MEAT GATHERED'):'HIT · KEEP YOUR DISTANCE');
+ if(target.hp<=0){target.alive=false;scene.remove(target.mesh);if(target.kind!=='zombie')state.inventory.meat+=1;updateHUD();}
+}
+function interact(){
+ if(!state.started||state.paused||!state.alive)return;
+ const prop=closestProp();
+ if(prop){const type=prop.userData.type;state.inventory[type]=(state.inventory[type]||0)+prop.userData.count;scene.remove(prop);props.splice(props.indexOf(prop),1);toast(`GATHERED · ${resourceSpecs[type].name.toUpperCase()} ×${prop.userData.count}`);updateHUD();return;}
+ const tree=closestTree();
+ if(tree){if(state.chopCooldown>0)return;state.chopCooldown=.48;tree.hp-=1;toast(tree.hp<=0?'PINE FELLED · WOOD GATHERED':`CHOPPING PINE · ${tree.hp} HITS LEFT`);if(tree.hp<=0){scene.remove(tree.mesh);trees.splice(trees.indexOf(tree),1);state.inventory.wood+=2+Math.floor(rand()*3);updateHUD();}return;}
+ if(Math.hypot(player.position.x+47,player.position.z+63)<22){state.thirst=Math.min(100,state.thirst+42);toast('FRESH WATER · THIRST RESTORED');updateHUD();return;}
+ if(Math.hypot(player.position.x+5,player.position.z-4)<3.5){if(state.hasFire){state.health=Math.min(100,state.health+18);state.stamina=100;toast('RESTED BY THE FIRE');}else toast('A COLD FIRE PIT · BUILD A CAMPFIRE');updateHUD();return;}
+ if(Math.hypot(player.position.x-towerX,player.position.z-towerZ)<6){if(state.objective<3){state.objective=3;state.discoveries++;toast('LOOKOUT DISCOVERED · THE RADIO SIGNAL IS REAL');updateHUD();}else toast('THE RADIO IS STILL SILENT');return;}
+ const selected=slots[state.selected]?.item;
+ if(selected==='berry'&&state.inventory.berry>0){state.inventory.berry--;state.hunger=Math.min(100,state.hunger+24);state.health=Math.min(100,state.health+3);toast('WILD BERRIES · HUNGER EASED');updateHUD();return;}
+ toast('NOTHING TO USE NEARBY');
+}
+function dropItem(){
+ if(!state.started||state.paused||!state.alive)return;
+ const type=state.dropSelection;
+ if(!resourceSpecs[type]||state.inventory[type]<1){toast('NOTHING TO DROP');return;}
+ state.inventory[type]--;const x=player.position.x+Math.sin(yaw)*1.5,z=player.position.z-Math.cos(yaw)*1.5;addResource(type,x,z,1);toast(`DROPPED · ${resourceSpecs[type].name.toUpperCase()}`);updateHUD();
+}
 function updateHUD(){
  $('health-fill').style.width=state.health+'%';$('health-num').textContent=Math.ceil(state.health);
  $('stamina-fill').style.width=state.stamina+'%';$('stamina-num').textContent=Math.ceil(state.stamina);
