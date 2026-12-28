@@ -10,3 +10,10 @@ body.mobile .touch-actions [data-action="attack"]{width:68px;height:68px;right:5
 body.mobile .touch-actions [data-action="interact"]{width:58px;height:58px;right:0;bottom:0}
 body.mobile .touch-actions [data-action="run"]{width:58px;height:58px;left:0;bottom:8px}
 @media (pointer: coarse),(max-width:760px){body.mobile #touch-controls{display:block!important}}
+body.mobile .touch-actions [data-action="drop"]{width:48px;height:48px;right:63px;bottom:2px;font-size:8px}
+.inventory-slot,.hot-slot{font-family:inherit;cursor:pointer}
+.inventory-slot.selected{outline:1px solid var(--orange);color:var(--orange)}
+.hot-slot{appearance:none;-webkit-appearance:none}
+.hot-slot.selected{box-shadow:0 0 0 1px var(--orange),0 0 18px rgba(223,140,83,.2)}
+.prompt-hint{margin-left:12px;color:#c7c8b7;font:9px 'DM Mono',monospace;letter-spacing:.5px}
+.touch-actions [data-action="drop"]{font-size:8px}
