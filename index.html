@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+  <meta name="theme-color" content="#070a0f">
+  <meta name="description" content="FRENZY — a top-down survival game. The city has lost its mind. Hold the block until dawn.">
+  <title>FRENZY — Hold the Block Until Dawn</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23070a0f'/%3E%3Ctext x='32' y='47' font-family='Arial Black,Arial' font-weight='900' font-size='42' text-anchor='middle' fill='%23ffb648'%3EF%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="assets/fonts/fonts.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <canvas id="game" aria-label="Frenzy game arena" tabindex="-1"></canvas>
+    <div class="fx-vignette" aria-hidden="true"></div>
+    <div class="fx-grain" aria-hidden="true"></div>
+    <div class="fx-hit" id="fx-hit" aria-hidden="true"></div>
+
+    <!-- ======================= IN-GAME HUD ======================= -->
+    <div id="hud" class="hud is-hidden">
+      <section class="hud-status glass" aria-label="Survivor status">
+        <div class="status-id">
+          <div class="avatar" aria-hidden="true">MV</div>
+          <div class="status-name">
+            <span class="eyebrow">SURVIVOR 01</span>
+            <strong>MARA VOSS</strong>
+          </div>
+        </div>
+        <div class="vital">
+          <div class="vital-head"><span>VITALS</span><b id="hp-num">100</b></div>
+          <div class="bar health"><i id="hp-fill"></i></div>
+        </div>
+        <div class="stamina-wrap">
+          <span>STAMINA</span>
+          <div class="bar stamina"><i id="stamina-fill"></i></div>
+        </div>
+      </section>
+
+      <section class="hud-wave" aria-label="Wave status">
+        <div class="wave-top">
+          <span id="wave-label">WAVE 01 / 05</span>
+          <span class="tick">/</span>
+          <span id="wave-clock">05:00 TO DAWN</span>
+        </div>
+        <div class="wave-title-row">
+          <strong id="wave-name">FIRST CONTACT</strong>
+          <span id="wave-pips" class="pips" aria-hidden="true"></span>
+        </div>
+        <div class="wave-meta">
+          <span id="hostile-count">HOSTILES 12</span>
+          <div class="wave-progress"><i id="wave-progress-fill"></i></div>
+          <span id="kill-count">0 KILLS</span>
+        </div>
+      </section>
+
+      <section class="hud-weapon glass" aria-label="Weapon status">
+        <div class="weapon-head">
+          <span class="eyebrow">EQUIPPED</span>
+          <span class="weapon-keys"><kbd>1</kbd><kbd>2</kbd></span>
+        </div>
+        <div class="weapon-main">
+          <span id="weapon-name">9MM SIDEARM</span>
+          <div class="ammo"><b id="ammo-mag">12</b><span>/</span><i id="ammo-reserve">72</i></div>
+        </div>
+        <div class="mag-pips" id="mag-pips" aria-hidden="true"></div>
+        <div class="weapon-foot">
+          <span id="reload-hint">[R] RELOAD</span>
+          <div class="reload-bar" id="reload-bar"><i></i></div>
+        </div>
+      </section>
+
+      <div class="hud-buttons">
+        <button id="btn-mute" class="icon-btn" type="button" aria-label="Toggle sound" title="Sound (M)">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor"/><path id="mute-wave" d="M16 8.5c1.4 1 1.4 6 0 7M18.8 6c3 2.6 3 9.4 0 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path id="mute-slash" d="M5 5l14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="display:none"/></svg>
+        </button>
+        <button id="btn-pause" class="icon-btn" type="button" aria-label="Pause game" title="Pause (P)">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" fill="currentColor"/></svg>
+        </button>
+      </div>
+
+      <section class="boss-bar is-hidden" id="boss-bar" aria-label="Boss health">
+        <div class="boss-head"><span id="boss-name">THE WARDEN</span><span>BLOCK ENFORCER</span></div>
+        <div class="boss-track"><i id="boss-fill"></i></div>
+      </section>
+
+      <div id="intermission" class="intermission is-hidden">
+        <span class="pulse-dot"></span>
+        <span id="intermission-text">CATCH YOUR BREATH</span>
+        <b id="intermission-timer">0:06</b>
+        <em>SUPPLIES AT THE BEACON</em>
+      </div>
+
+      <section class="hud-actions" aria-label="Actions">
+        <div class="action" id="act-dash">
+          <div class="action-icon"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M13 2 4 14h6l-1 8 9-12h-6l1-8z" fill="currentColor"/></svg><i class="cool" id="dash-cool"></i></div>
+          <div><b>DASH</b><span><kbd>SPACE</kbd> · DODGE</span></div>
+        </div>
+        <div class="action" id="act-molotov">
+          <div class="action-icon"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M10 2h4v4l4 3v3h-1l-2 2v6a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2v-6L7 12H6V9l4-3V2z" fill="currentColor"/><path d="M12 2c1-1 2-1 3 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><b id="act-molotov-count">×2</b></div>
+          <div><b>MOLOTOV</b><span><kbd>G</kbd> · AREA FIRE</span></div>
+        </div>
+        <div class="action" id="act-melee">
+          <div class="action-icon"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M14 3l7 7-3 3-7-7 3-3zM10.5 9.5 3 17v4h4l7.5-7.5-4-4z" fill="currentColor"/></svg></div>
+          <div><b>STRIKE</b><span><kbd>RMB</kbd> · KNOCKBACK</span></div>
+        </div>
+      </section>
+
+      <div class="hud-objective">
+        <span class="eyebrow">OBJECTIVE</span>
+        <p>Hold the intersection until the evac convoy reaches Block 12.</p>
+      </div>
+
+      <div id="toast" class="toast" role="status"></div>
+    </div>
+
+    <!-- ======================= TOUCH CONTROLS ======================= -->
+    <div id="touch-ui" class="touch-ui" aria-hidden="true">
+      <div class="stick-zone zone-move" id="zone-move">
+        <div class="stick-base" id="base-move"><div class="stick-knob" id="knob-move"></div></div>
+        <span>MOVE</span>
+      </div>
+      <div class="stick-zone zone-aim" id="zone-aim">
+        <div class="stick-base" id="base-aim"><div class="stick-knob" id="knob-aim"></div></div>
+        <span>AIM + FIRE</span>
+      </div>
+      <div class="touch-buttons">
+        <button class="tbtn tbtn-dash" type="button" data-touch="dash" aria-label="Dash"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M13 2 4 14h6l-1 8 9-12h-6l1-8z" fill="currentColor"/></svg></button>
+        <button class="tbtn tbtn-molotov" type="button" data-touch="molotov" aria-label="Throw molotov"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M10 2h4v4l4 3v3h-1l-2 2v6a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2v-6L7 12H6V9l4-3V2z" fill="currentColor"/></svg><b id="touch-molotov-count">2</b></button>
+        <button class="tbtn tbtn-melee" type="button" data-touch="melee" aria-label="Melee strike"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M14 3l7 7-3 3-7-7 3-3zM10.5 9.5 3 17v4h4l7.5-7.5-4-4z" fill="currentColor"/></svg></button>
+        <button class="tbtn tbtn-reload" type="button" data-touch="reload" aria-label="Reload"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M19 8V4l-2 2a8 8 0 1 0 2.3 8h-2.2A6 6 0 1 1 15 6.3L12 9h7V8z" fill="currentColor"/></svg></button>
+        <button class="tbtn tbtn-swap" type="button" data-touch="swap" aria-label="Swap weapon"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 8h13l-3-3 1.5-1.5L21 9l-5.5 5.5L14 13l3-3H4V8zm16 8H7l3 3-1.5 1.5L3 15l5.5-5.5L10 11l-3 3h13v2z" fill="currentColor"/></svg></button>
+      </div>
+    </div>
+
+    <div id="announce" class="announce" aria-live="polite">
+      <span id="ann-kicker">02:47 AM · BLOCK 12</span>
+      <strong id="ann-title">WAVE 01</strong>
+      <h2 id="ann-name">FIRST CONTACT</h2>
+      <p id="ann-sub">They were your neighbors.</p>
+    </div>
+
+    <!-- ======================= START SCREEN ======================= -->
+    <section id="start-screen" class="screen start-screen">
+      <header class="topbar">
+        <div class="broadcast"><span class="live-dot"></span><span>EMERGENCY BROADCAST</span><i>CH. 07</i></div>
+        <div class="topbar-right"><span>02:47 AM</span><span class="sep"></span><span>BLOCK 12 · QUARANTINE</span></div>
+      </header>
+
+      <main class="hero">
+        <div class="hero-copy">
+          <p class="hero-kicker"><span class="kicker-line"></span>THE CITY HAS LOST ITS MIND</p>
+          <h1 class="logo" aria-label="Frenzy"><span class="logo-main">FRENZY</span><span class="logo-echo" aria-hidden="true">FRENZY</span></h1>
+          <p class="hero-tagline">Neighbors. Cops. Strangers. <em>Everyone is turning.</em></p>
+          <p class="hero-desc">A rage plague has torn through Block 12. Nobody is coming before dawn. Grab what you can, keep moving, and hold the intersection until the evac convoy arrives.</p>
+          <div class="cta-row">
+            <button id="btn-start" class="cta" type="button" aria-label="Start">
+              <span class="cta-text">START</span>
+              <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M5 12h13M12 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square"/></svg>
+            </button>
+            <div class="cta-note">
+              <strong>5 WAVES · 1 NIGHT</strong>
+              <span>Survive until dawn. No second chances.</span>
+            </div>
+          </div>
+          <div class="best-run" id="best-run" hidden></div>
+        </div>
+
+        <aside class="manual glass-dark" aria-label="Field manual">
+          <div class="manual-head">
+            <div><span class="eyebrow">FIELD MANUAL</span><h2>HOW TO SURVIVE</h2></div>
+            <span class="manual-stamp">BLOCK 12<br>SHELTER</span>
+          </div>
+
+          <div class="threat-list">
+            <div class="threat"><span class="threat-dot dot-brawler"></span><div><b>THE AFFLICTED</b><span>Slow, relentless, never alone.</span></div></div>
+            <div class="threat"><span class="threat-dot dot-runner"></span><div><b>RUNNERS</b><span>Fast and fragile. Keep your distance.</span></div></div>
+            <div class="threat"><span class="threat-dot dot-brute"></span><div><b>BRUTES</b><span>Heavy hitters. Dodge, then unload.</span></div></div>
+            <div class="threat"><span class="threat-dot dot-screamer"></span><div><b>SCREAMERS</b><span>Whipped into a frenzy. Drop them first.</span></div></div>
+          </div>
+
+          <div class="manual-rule"></div>
+
+          <div class="controls desktop-controls">
+            <div class="control-row"><div class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></div><span>MOVE</span></div>
+            <div class="control-row"><div class="keys"><kbd class="wide">MOUSE</kbd></div><span>AIM</span></div>
+            <div class="control-row"><div class="keys"><kbd>LMB</kbd><kbd>RMB</kbd></div><span>FIRE · STRIKE</span></div>
+            <div class="control-row"><div class="keys"><kbd>SHIFT</kbd><kbd>SPACE</kbd></div><span>SPRINT · DASH</span></div>
+            <div class="control-row"><div class="keys"><kbd>R</kbd><kbd>G</kbd><kbd>1</kbd><kbd>2</kbd></div><span>RELOAD · MOLOTOV · SWAP</span></div>
+          </div>
+          <div class="controls touch-controls">
+            <div class="control-row"><div class="keys"><kbd class="wide">LEFT PAD</kbd></div><span>MOVE</span></div>
+            <div class="control-row"><div class="keys"><kbd class="wide">RIGHT PAD</kbd></div><span>AIM + FIRE</span></div>
+            <div class="control-row"><div class="keys"><kbd class="wide">BUTTONS</kbd></div><span>DASH · STRIKE · RELOAD · MOLOTOV</span></div>
+          </div>
+
+          <div class="manual-tip"><b>TIP</b> Red barrels and dropped supplies glow in the dark. Melee hits earn their keep when the mag runs dry.</div>
+        </aside>
+      </main>
+
+      <footer class="start-footer">
+        <span><i class="foot-mark"></i> AFFLICTED ON THE BLOCK: <b>94%</b></span>
+        <span><i class="foot-mark"></i> EVAC ETA: <b>DAWN</b></span>
+        <span class="foot-credit">HEADPHONES RECOMMENDED</span>
+      </footer>
+    </section>
+
+    <!-- ======================= PAUSE SCREEN ======================= -->
+    <section id="pause-screen" class="screen overlay-screen is-hidden" aria-label="Paused">
+      <div class="modal glass-dark">
+        <span class="eyebrow">HOLDING PATTERN</span>
+        <h2 class="modal-title">PAUSED</h2>
+        <p class="modal-sub">The block can wait. They can't.</p>
+        <div class="modal-actions">
+          <button id="btn-resume" class="btn btn-primary" type="button">RESUME</button>
+          <button id="btn-restart-pause" class="btn" type="button">RESTART RUN</button>
+          <button id="btn-quit" class="btn btn-ghost" type="button">ABANDON POST</button>
+        </div>
+        <div class="pause-controls desktop-controls">
+          <span><kbd>WASD</kbd> move</span><span><kbd>LMB</kbd> fire</span><span><kbd>RMB</kbd> strike</span><span><kbd>SPACE</kbd> dash</span><span><kbd>R</kbd> reload</span><span><kbd>G</kbd> molotov</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================= END SCREEN ======================= -->
+    <section id="end-screen" class="screen overlay-screen is-hidden" aria-label="Run finished">
+      <div class="modal end-modal glass-dark">
+        <span class="eyebrow" id="end-kicker">SIGNAL LOST</span>
+        <h2 class="modal-title" id="end-title">YOU FELL</h2>
+        <p class="modal-sub" id="end-sub">Block 12 went quiet at 03:12 AM.</p>
+        <div class="end-rank-row">
+          <div class="rank-badge"><span>RANK</span><b id="end-rank">C</b></div>
+          <div class="end-stats">
+            <div><span>WAVES CLEARED</span><b id="stat-waves">0 / 5</b></div>
+            <div><span>AFFLICTED DROPPED</span><b id="stat-kills">0</b></div>
+            <div><span>ACCURACY</span><b id="stat-acc">0%</b></div>
+            <div><span>TIME HELD</span><b id="stat-time">00:00</b></div>
+          </div>
+        </div>
+        <p class="end-note" id="end-note"></p>
+        <div class="modal-actions">
+          <button id="btn-again" class="btn btn-primary" type="button">PLAY AGAIN</button>
+          <button id="btn-menu" class="btn btn-ghost" type="button">MAIN MENU</button>
+        </div>
+      </div>
+    </section>
+
+    <div id="fatal" class="fatal is-hidden" role="alert"></div>
+  </div>
+  <noscript><div class="fatal">FRENZY needs JavaScript enabled to run.</div></noscript>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
