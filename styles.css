@@ -1031,11 +1031,151 @@ kbd {
   letter-spacing: 0.04em;
 }
 
+/* Hotbar */
+.hotbar {
+  position: absolute;
+  left: 50%;
+  bottom: calc(22px + var(--safe-bottom));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 24px);
+  transform: translateX(-50%);
+  pointer-events: auto;
+}
+
+.hotbar__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 5px 11px;
+  border: 1px solid rgba(243, 239, 227, 0.12);
+  border-radius: 999px;
+  background: rgba(5, 16, 13, 0.42);
+  color: rgba(243, 239, 227, 0.92);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.35);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+.hotbar__label::before {
+  content: "";
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 8px rgba(255, 207, 92, 0.55);
+}
+
+.hotbar__label.is-changing {
+  animation: hotbarLabel 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes hotbarLabel {
+  from { opacity: 0.25; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.hotbar__slots {
+  display: flex;
+  gap: 5px;
+  padding: 5px;
+  border: 1px solid rgba(243, 239, 227, 0.16);
+  border-radius: 6px;
+  background: rgba(5, 16, 13, 0.48);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  -webkit-backdrop-filter: blur(12px) saturate(1.1);
+  backdrop-filter: blur(12px) saturate(1.1);
+}
+
+.hotbar__slot {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: rgba(243, 239, 227, 0.045);
+  color: rgba(243, 239, 227, 0.72);
+  transition:
+    transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1),
+    background-color 0.18s ease,
+    border-color 0.18s ease,
+    color 0.18s ease;
+}
+
+.hotbar__slot:hover {
+  border-color: rgba(243, 239, 227, 0.22);
+  background: rgba(243, 239, 227, 0.1);
+  color: var(--cream);
+}
+
+.hotbar__slot.is-selected {
+  border-color: rgba(255, 207, 92, 0.68);
+  background: linear-gradient(180deg, rgba(255, 207, 92, 0.2), rgba(255, 207, 92, 0.06));
+  box-shadow: 0 0 18px rgba(255, 207, 92, 0.14), inset 0 0 0 1px rgba(255, 207, 92, 0.12);
+  color: var(--accent-bright);
+  transform: translateY(-3px);
+}
+
+.hotbar__slot.is-selected::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  width: 14px;
+  height: 2px;
+  margin-left: -7px;
+  border-radius: 1px;
+  background: var(--accent);
+  box-shadow: 0 0 8px rgba(255, 207, 92, 0.7);
+}
+
+.hotbar__key {
+  position: absolute;
+  top: 4px;
+  left: 5px;
+  color: rgba(243, 239, 227, 0.42);
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0;
+  pointer-events: none;
+}
+
+.hotbar__slot.is-selected .hotbar__key {
+  color: var(--accent);
+}
+
+.hotbar__icon {
+  display: block;
+  width: 26px;
+  height: 26px;
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.55;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
 /* First-run control hint */
 .hud__hint {
   position: absolute;
   left: 50%;
-  bottom: calc(30px + var(--safe-bottom));
+  bottom: calc(122px + var(--safe-bottom));
   display: flex;
   align-items: center;
   gap: 11px;
@@ -1255,6 +1395,11 @@ body.is-touch .hud::after {
   opacity: 0;
 }
 
+body.is-touch .hotbar {
+  bottom: calc(170px + var(--safe-bottom));
+  gap: 6px;
+}
+
 /* Graphics fallback notice */
 .graphics-note {
   position: absolute;
@@ -1430,6 +1575,36 @@ body.is-touch .hud::after {
     margin-top: -2px;
   }
 
+  .hotbar {
+    gap: 6px;
+  }
+
+  .hotbar__slots {
+    gap: 3px;
+    padding: 4px;
+  }
+
+  .hotbar__slot {
+    width: 36px;
+    height: 38px;
+  }
+
+  .hotbar__icon {
+    width: 22px;
+    height: 22px;
+  }
+
+  .hotbar__key {
+    top: 3px;
+    left: 4px;
+    font-size: 6.5px;
+  }
+
+  .hotbar__label {
+    padding: 4px 10px;
+    font-size: 8.5px;
+  }
+
   body.is-touch .hud__stat {
     top: calc(68px + var(--safe-top));
   }
@@ -1577,6 +1752,40 @@ body.is-touch .hud::after {
 
   .jump-btn {
     bottom: calc(18px + var(--safe-bottom));
+  }
+
+  body.is-touch .hotbar {
+    bottom: calc(140px + var(--safe-bottom));
+    gap: 4px;
+  }
+
+  .hotbar__slot {
+    height: 36px;
+  }
+
+  .hotbar__label {
+    padding: 3px 9px;
+  }
+}
+
+@media (max-width: 360px) {
+  .hotbar__slots {
+    gap: 2px;
+    padding: 3px;
+  }
+
+  .hotbar__slot {
+    width: 30px;
+    height: 35px;
+  }
+
+  .hotbar__icon {
+    width: 19px;
+    height: 19px;
+  }
+
+  .hotbar__key {
+    font-size: 6px;
   }
 }
 

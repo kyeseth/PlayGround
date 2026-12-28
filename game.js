@@ -44,6 +44,42 @@ const joystick = byId('joystick');
 const joystickKnob = byId('joystick-knob');
 const jumpBtn = byId('jump-btn');
 const graphicsNote = byId('graphics-note');
+const hotbar = byId('hotbar');
+const hotbarLabel = byId('hotbar-label');
+const hotbarSlots = [...document.querySelectorAll('.hotbar__slot')];
+
+const HOTBAR_ITEMS = [
+  { id: 'hands', name: 'Bare hands' },
+  { id: 'staff', name: 'Walking stick' },
+  { id: 'lantern', name: 'Storm lantern' },
+  { id: 'journal', name: 'Field journal' },
+  { id: 'pinecone', name: 'Spruce cone' },
+  { id: 'stone', name: 'River stone' },
+  { id: 'flower', name: 'Wildflower' },
+  { id: 'feather', name: 'Banded feather' },
+  { id: 'map', name: 'Trail map' },
+];
+let selectedSlot = 0;
+let lastHotbarWheel = -Infinity;
+
+function selectSlot(index, animate = true) {
+  const count = HOTBAR_ITEMS.length;
+  const next = ((index % count) + count) % count;
+  const changed = next !== selectedSlot;
+  selectedSlot = next;
+  for (let i = 0; i < hotbarSlots.length; i++) {
+    const slot = hotbarSlots[i];
+    const active = i === next;
+    slot.classList.toggle('is-selected', active);
+    slot.setAttribute('aria-pressed', active ? 'true' : 'false');
+  }
+  hotbarLabel.textContent = HOTBAR_ITEMS[next].name;
+  if (animate && changed) {
+    hotbarLabel.classList.remove('is-changing');
+    void hotbarLabel.offsetWidth;
+    hotbarLabel.classList.add('is-changing');
+  }
+}
 
 /* --------------------------------------------------------------------------
    Environment helpers
@@ -1050,6 +1086,96 @@ void main() {
 `;
 
 /* --------------------------------------------------------------------------
+   First-person body shaders — instanced rounded boxes in a camera-aligned rig.
+   Each instance carries a 4x4 model matrix and an rgb colour + emissive term.
+   Lighting reads the same moving key and ambient colours as the forest.
+   -------------------------------------------------------------------------- */
+
+const BODY_VERTEX_SHADER = `#version 300 es
+precision highp float;
+
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 3) in vec4 aModel0;
+layout(location = 4) in vec4 aModel1;
+layout(location = 5) in vec4 aModel2;
+layout(location = 6) in vec4 aModel3;
+layout(location = 7) in vec4 aColor; // rgb + emissive
+
+uniform mat4 uViewProj;
+
+out vec3 vWorld;
+out vec3 vNormal;
+out vec3 vColor;
+out float vEmissive;
+
+void main() {
+  mat4 model = mat4(aModel0, aModel1, aModel2, aModel3);
+  vec4 world = model * vec4(aPos, 1.0);
+  // Models are rotation * scale, so the inverse-transpose normal is R * (n / s).
+  vec3 scaleSq = vec3(
+    dot(aModel0.xyz, aModel0.xyz),
+    dot(aModel1.xyz, aModel1.xyz),
+    dot(aModel2.xyz, aModel2.xyz)
+  );
+  vec3 n = normalize(mat3(aModel0.xyz, aModel1.xyz, aModel2.xyz) * (aNormal / scaleSq));
+  gl_Position = uViewProj * world;
+  vWorld = world.xyz;
+  vNormal = n;
+  vColor = aColor.rgb;
+  vEmissive = aColor.a;
+}
+`;
+
+const BODY_FRAGMENT_SHADER = `#version 300 es
+precision highp float;
+
+in vec3 vWorld;
+in vec3 vNormal;
+in vec3 vColor;
+in float vEmissive;
+out vec4 outColor;
+
+uniform vec3 uCamPos;
+uniform vec3 uLightDir;
+uniform vec3 uKeyColor;
+uniform vec3 uAmbientColor;
+uniform vec3 uBodyGlow;
+
+float hash21(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+void main() {
+  vec3 n = normalize(vNormal);
+  vec3 viewDir = normalize(uCamPos - vWorld);
+  float rawNdl = dot(n, uLightDir);
+  float ndl = max(rawNdl, 0.0);
+  float wrap = rawNdl * 0.5 + 0.5;
+  float sky = n.y * 0.5 + 0.5;
+
+  float key = ndl * 0.58 + wrap * 0.16 + 0.16;
+  float fill = 0.42 + 0.24 * sky;
+  vec3 lit = vColor * (key * uKeyColor + fill * uAmbientColor);
+
+  // Soft rim and a breath of ambient keep the body readable after dusk.
+  float rim = pow(1.0 - max(dot(n, viewDir), 0.0), 3.0);
+  lit += vColor * uAmbientColor * rim * 0.10;
+  lit += vColor * uAmbientColor * 0.055;
+
+  // Emissive panes (lantern) and the lantern's warm spill on the walker.
+  lit += vColor * vEmissive * 1.05;
+  lit += vColor * uBodyGlow * (0.32 + 0.24 * wrap);
+
+  vec3 col = clamp(lit, 0.0, 1.0);
+  float dither = (hash21(gl_FragCoord.xy) - 0.5) / 255.0;
+  outColor = vec4(col + dither, 1.0);
+}
+`;
+
+/* --------------------------------------------------------------------------
    WebGL renderer
    -------------------------------------------------------------------------- */
 
@@ -1625,6 +1751,674 @@ function uploadTreeInstances(current) {
   treeInstancesDirty = false;
 }
 
+/* --------------------------------------------------------------------------
+   First-person body rig
+   The walker is assembled from instanced rounded boxes in a body-local frame:
+   +X right, +Y up, -Z forward. The rig root sits on the ground under the
+   player, so legs stay planted while shoulders and arms follow the head bob.
+   Arms are posed in normalised screen space so they remain in view across
+   every FOV and aspect ratio; items selected in the hotbar sit in the right
+   hand.
+   -------------------------------------------------------------------------- */
+
+const BODY_COLORS = {
+  skin: [0.82, 0.61, 0.47],
+  jacket: [0.64, 0.39, 0.18],
+  jacketLight: [0.73, 0.48, 0.24],
+  jacketDark: [0.43, 0.26, 0.12],
+  shirt: [0.84, 0.79, 0.67],
+  scarf: [0.84, 0.62, 0.27],
+  scarfDark: [0.68, 0.47, 0.20],
+  trousers: [0.15, 0.19, 0.20],
+  trousersDark: [0.10, 0.14, 0.16],
+  boots: [0.28, 0.18, 0.11],
+  bootToe: [0.34, 0.22, 0.14],
+  sole: [0.09, 0.08, 0.07],
+  belt: [0.20, 0.13, 0.09],
+  brass: [0.90, 0.69, 0.31],
+  wood: [0.43, 0.28, 0.15],
+  woodLight: [0.58, 0.40, 0.21],
+  woodDark: [0.25, 0.15, 0.08],
+  iron: [0.15, 0.17, 0.17],
+  glowWarm: [1.0, 0.76, 0.36],
+  glowHot: [1.0, 0.93, 0.70],
+  paper: [0.89, 0.83, 0.69],
+  paperShade: [0.79, 0.72, 0.57],
+  moss: [0.22, 0.32, 0.23],
+  mossDark: [0.14, 0.22, 0.16],
+  leaf: [0.25, 0.42, 0.19],
+  leafLight: [0.39, 0.55, 0.25],
+  petal: [0.97, 0.94, 0.85],
+  pollen: [0.97, 0.75, 0.25],
+  stone: [0.47, 0.52, 0.54],
+  stoneLight: [0.64, 0.68, 0.66],
+  feather: [0.93, 0.90, 0.81],
+  featherDark: [0.16, 0.22, 0.29],
+  rust: [0.76, 0.34, 0.18],
+};
+
+const RIG_X = [1, 0, 0];
+const RIG_Y = [0, 1, 0];
+const RIG_Z = [0, 0, 1];
+const LEG_SEGMENT = 0.445;
+const LEG_TOTAL = LEG_SEGMENT * 2;
+const ANKLE_HEIGHT = 0.078;
+const HIP_HEIGHT = ANKLE_HEIGHT + LEG_TOTAL;
+// Shoulders and hips sit just behind the eye line; that keeps the chest from
+// hiding the legs when the walker looks down at their own feet.
+const BODY_BACK = 0.2;
+
+// A unit rounded cube ([-0.5, 0.5]) built by projecting subdivided cube faces
+// onto a rounded-box shell. Smooth normals come from the projection direction.
+function createRoundedBoxGeometry(segments = 4, radius = 0.16) {
+  const positions = [];
+  const normals = [];
+  const indices = [];
+  const faces = [
+    { n: [0, 0, 1], u: [1, 0, 0], v: [0, 1, 0] },
+    { n: [0, 0, -1], u: [-1, 0, 0], v: [0, 1, 0] },
+    { n: [1, 0, 0], u: [0, 0, -1], v: [0, 1, 0] },
+    { n: [-1, 0, 0], u: [0, 0, 1], v: [0, 1, 0] },
+    { n: [0, 1, 0], u: [1, 0, 0], v: [0, 0, -1] },
+    { n: [0, -1, 0], u: [1, 0, 0], v: [0, 0, 1] },
+  ];
+  const inner = 1 - radius;
+
+  for (const face of faces) {
+    const base = positions.length / 3;
+    for (let iy = 0; iy <= segments; iy++) {
+      for (let ix = 0; ix <= segments; ix++) {
+        const su = -1 + (2 * ix) / segments;
+        const sv = -1 + (2 * iy) / segments;
+        const px = face.n[0] + face.u[0] * su + face.v[0] * sv;
+        const py = face.n[1] + face.u[1] * su + face.v[1] * sv;
+        const pz = face.n[2] + face.u[2] * su + face.v[2] * sv;
+        const cx = clamp(px, -inner, inner);
+        const cy = clamp(py, -inner, inner);
+        const cz = clamp(pz, -inner, inner);
+        let dx = px - cx;
+        let dy = py - cy;
+        let dz = pz - cz;
+        const length = Math.hypot(dx, dy, dz) || 1;
+        dx /= length; dy /= length; dz /= length;
+        positions.push(
+          (cx + dx * radius) * 0.5,
+          (cy + dy * radius) * 0.5,
+          (cz + dz * radius) * 0.5,
+        );
+        normals.push(dx, dy, dz);
+      }
+    }
+    for (let iy = 0; iy < segments; iy++) {
+      for (let ix = 0; ix < segments; ix++) {
+        const a = base + iy * (segments + 1) + ix;
+        const b = a + 1;
+        const c = a + segments + 1;
+        const d = c + 1;
+        indices.push(a, b, c, b, d, c);
+      }
+    }
+  }
+
+  return {
+    positions: new Float32Array(positions),
+    normals: new Float32Array(normals),
+    indices: new Uint16Array(indices),
+  };
+}
+
+function createBodyMesh(gl) {
+  const geometry = createRoundedBoxGeometry();
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+
+  const positionBuffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, positionBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, geometry.positions, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+
+  const normalBuffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, normalBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, geometry.normals, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+
+  const indexBuffer = gl.createBuffer();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, geometry.indices, gl.STATIC_DRAW);
+
+  // Instance stream: 4x4 model matrix + rgba (rgb colour, a = emissive).
+  const instanceBuffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, instanceBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, 20 * 4 * 128, gl.DYNAMIC_DRAW);
+  const stride = 20 * 4;
+  for (let column = 0; column < 4; column++) {
+    const location = 3 + column;
+    gl.enableVertexAttribArray(location);
+    gl.vertexAttribPointer(location, 4, gl.FLOAT, false, stride, column * 16);
+    gl.vertexAttribDivisor(location, 1);
+  }
+  gl.enableVertexAttribArray(7);
+  gl.vertexAttribPointer(7, 4, gl.FLOAT, false, stride, 16 * 4);
+  gl.vertexAttribDivisor(7, 1);
+
+  gl.bindVertexArray(null);
+  return { vao, indexCount: geometry.indices.length, instanceBuffer, instanceCount: 0 };
+}
+
+function uploadBodyInstances(current, data) {
+  const { gl, bodyMesh } = current;
+  gl.bindBuffer(gl.ARRAY_BUFFER, bodyMesh.instanceBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, null);
+  bodyMesh.instanceCount = data.length / 20;
+}
+
+// Re-expresses instances authored in view-local coordinates (X right, Y up,
+// -Z forward) in the walker's body-local frame.
+function transformViewInstances(out, src, origin, right, up, forward) {
+  const bx = -forward[0], by = -forward[1], bz = -forward[2];
+  for (let i = 0; i < src.length; i += 20) {
+    for (let col = 0; col < 3; col++) {
+      const o = i + col * 4;
+      const vx = src[o], vy = src[o + 1], vz = src[o + 2];
+      out.push(
+        right[0] * vx + up[0] * vy + bx * vz,
+        right[1] * vx + up[1] * vy + by * vz,
+        right[2] * vx + up[2] * vy + bz * vz,
+        0,
+      );
+    }
+    const px = src[i + 12], py = src[i + 13], pz = src[i + 14];
+    out.push(
+      origin[0] + right[0] * px + up[0] * py + bx * pz,
+      origin[1] + right[1] * px + up[1] * py + by * pz,
+      origin[2] + right[2] * px + up[2] * py + bz * pz,
+      1,
+      src[i + 16], src[i + 17], src[i + 18], src[i + 19],
+    );
+  }
+}
+
+/* --------------------------- rig math helpers --------------------------- */
+
+function rigRotX(v, angle) {
+  const c = Math.cos(angle), s = Math.sin(angle);
+  return [v[0], v[1] * c - v[2] * s, v[1] * s + v[2] * c];
+}
+
+function rigRotY(v, angle) {
+  const c = Math.cos(angle), s = Math.sin(angle);
+  return [v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c];
+}
+
+function rigRotZ(v, angle) {
+  const c = Math.cos(angle), s = Math.sin(angle);
+  return [v[0] * c - v[1] * s, v[0] * s + v[1] * c, v[2]];
+}
+
+// Euler frame composed as yaw * pitch * roll.
+function rigAxes(rx = 0, ry = 0, rz = 0) {
+  const map = (v) => rigRotY(rigRotX(rigRotZ(v, rz), rx), ry);
+  return { ax: map([1, 0, 0]), ay: map([0, 1, 0]), az: map([0, 0, 1]) };
+}
+
+function rotateRigAxes(frame, rx = 0, ry = 0, rz = 0) {
+  const map = (v) => rigRotY(rigRotX(rigRotZ(v, rz), rx), ry);
+  return { ax: map(frame.ax), ay: map(frame.ay), az: map(frame.az) };
+}
+
+// Writes one rounded-box instance. (ax, ay, az) are unit axes in body space
+// and (sx, sy, sz) are the full box dimensions along those axes.
+function pushRigPart(out, rig, cx, cy, cz, ax, ay, az, sx, sy, sz, color, emissive = 0) {
+  const c = rig.c, s = rig.s;
+  const bx = rig.ox + c * cx - s * cz;
+  const by = rig.oy + cy;
+  const bz = rig.oz + s * cx + c * cz;
+
+  const x0 = (c * ax[0] - s * ax[2]) * sx;
+  const x1 = ax[1] * sx;
+  const x2 = (s * ax[0] + c * ax[2]) * sx;
+  const y0 = (c * ay[0] - s * ay[2]) * sy;
+  const y1 = ay[1] * sy;
+  const y2 = (s * ay[0] + c * ay[2]) * sy;
+  const z0 = (c * az[0] - s * az[2]) * sz;
+  const z1 = az[1] * sz;
+  const z2 = (s * az[0] + c * az[2]) * sz;
+
+  out.push(
+    x0, x1, x2, 0,
+    y0, y1, y2, 0,
+    z0, z1, z2, 0,
+    bx, by, bz, 1,
+    color[0], color[1], color[2], emissive,
+  );
+}
+
+function pushRigBox(out, rig, cx, cy, cz, sx, sy, sz, color, emissive = 0) {
+  pushRigPart(out, rig, cx, cy, cz, RIG_X, RIG_Y, RIG_Z, sx, sy, sz, color, emissive);
+}
+
+function rigSegmentAxes(a, b) {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const dz = b[2] - a[2];
+  const len = Math.hypot(dx, dy, dz) || 1e-5;
+  const ay = [dx / len, dy / len, dz / len];
+  // Project body-right onto the plane perpendicular to the segment.
+  let ax = [1 - ay[0] * ay[0], -ay[0] * ay[1], -ay[0] * ay[2]];
+  let axLen = Math.hypot(ax[0], ax[1], ax[2]);
+  if (axLen < 1e-4) {
+    ax = [0, 0, 1];
+    axLen = 1;
+  }
+  ax = [ax[0] / axLen, ax[1] / axLen, ax[2] / axLen];
+  const az = [
+    ax[1] * ay[2] - ax[2] * ay[1],
+    ax[2] * ay[0] - ax[0] * ay[2],
+    ax[0] * ay[1] - ax[1] * ay[0],
+  ];
+  return { ax, ay, az, len };
+}
+
+function pushRigSegment(out, rig, a, b, width, depth, color, emissive = 0) {
+  const { ax, ay, az, len } = rigSegmentAxes(a, b);
+  pushRigPart(
+    out, rig,
+    (a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, (a[2] + b[2]) * 0.5,
+    ax, ay, az, width, len, depth, color, emissive,
+  );
+}
+
+function rigFramePoint(origin, frame, lx, ly, lz) {
+  return [
+    origin[0] + frame.ax[0] * lx + frame.ay[0] * ly + frame.az[0] * lz,
+    origin[1] + frame.ax[1] * lx + frame.ay[1] * ly + frame.az[1] * lz,
+    origin[2] + frame.ax[2] * lx + frame.ay[2] * ly + frame.az[2] * lz,
+  ];
+}
+
+function pushItemBox(out, rig, origin, frame, lx, ly, lz, sx, sy, sz, color, emissive = 0) {
+  const p = rigFramePoint(origin, frame, lx, ly, lz);
+  pushRigPart(out, rig, p[0], p[1], p[2], frame.ax, frame.ay, frame.az, sx, sy, sz, color, emissive);
+}
+
+// Analytic two-bone IK in the forward/up plane. The knee always leads forward.
+function solveLegIK(hip, forwardOffset, lift, side) {
+  const targetY = ANKLE_HEIGHT + lift;
+  let f = forwardOffset;
+  let u = targetY - hip[1];
+  let d = Math.hypot(f, u) || 0.001;
+  const maxReach = LEG_TOTAL - 0.002;
+  if (d > maxReach) {
+    const k = maxReach / d;
+    f *= k;
+    u *= k;
+    d = maxReach;
+  }
+  const cosA = clamp(d / (2 * LEG_SEGMENT), -1, 1);
+  const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
+  const eF = f / d;
+  const eU = u / d;
+  // Perpendicular to the hip-to-ankle line pointing forward.
+  const pF = -eU;
+  const pU = eF;
+  const kneeF = (eF * cosA + pF * sinA) * LEG_SEGMENT;
+  const kneeY = hip[1] + (eU * cosA + pU * sinA) * LEG_SEGMENT;
+  return {
+    knee: [hip[0], kneeY, hip[2] - kneeF],
+    ankle: [hip[0] + side * 0.024, hip[1] + u, hip[2] - f],
+  };
+}
+
+// Builds the selected item around the right palm. `grip` is the palm centre
+// and `fore` the unit forearm direction, both in body-local space.
+function pushHeldItem(out, rig, itemId, grip, fore, time, groundY = 0) {
+  if (itemId === 'hands') return;
+
+  if (itemId === 'staff') {
+    // The stick stays planted on the ground while the hand rides the bob.
+    const dl = Math.hypot(0.13, 0.42, 1.86);
+    const dir = [-0.13 / dl, 1.86 / dl, -0.42 / dl];
+    const drop = clamp((grip[1] - groundY - 0.032) / dir[1], 0.35, 2.4);
+    const bottom = [grip[0] - dir[0] * drop, grip[1] - dir[1] * drop, grip[2] - dir[2] * drop];
+    const top = [grip[0] + dir[0] * 0.22, grip[1] + dir[1] * 0.22, grip[2] + dir[2] * 0.22];
+    pushRigSegment(out, rig, bottom, top, 0.032, 0.032, BODY_COLORS.wood);
+    // Leather wraps either side of the grip and a small turned knob at the crown.
+    const wrapA = [grip[0] - dir[0] * 0.07, grip[1] - dir[1] * 0.07, grip[2] - dir[2] * 0.07];
+    const wrapB = [grip[0] + dir[0] * 0.075, grip[1] + dir[1] * 0.075, grip[2] + dir[2] * 0.075];
+    pushRigSegment(out, rig, wrapA, wrapB, 0.042, 0.042, BODY_COLORS.woodDark);
+    const bandA = [wrapA[0] - dir[0] * 0.03, wrapA[1] - dir[1] * 0.03, wrapA[2] - dir[2] * 0.03];
+    pushRigSegment(out, rig, bandA, wrapA, 0.045, 0.045, BODY_COLORS.brass);
+    const knobBase = [top[0] - dir[0] * 0.028, top[1] - dir[1] * 0.028, top[2] - dir[2] * 0.028];
+    const knobTop = [top[0] + dir[0] * 0.008, top[1] + dir[1] * 0.008, top[2] + dir[2] * 0.008];
+    pushRigSegment(out, rig, knobBase, knobTop, 0.04, 0.04, BODY_COLORS.brass);
+    // A cloth ribbon tied below the cap, hanging loosely beside the shaft.
+    const tie = [top[0] - dir[0] * 0.062, top[1] - dir[1] * 0.062, top[2] - dir[2] * 0.062];
+    pushRigSegment(out, rig, tie, [tie[0] - 0.028, tie[1] - 0.1, tie[2] + 0.02], 0.016, 0.02, BODY_COLORS.scarf);
+    return;
+  }
+
+  if (itemId === 'lantern') {
+    const sway = Math.sin(player.bobPhase) * 0.07 * clamp(player.strideAmount, 0, 1.2)
+      + (reduceMotion ? 0 : Math.sin(time * 1.7) * 0.022);
+    const frame = rigAxes(sway * 0.7, 0, sway * 0.32);
+    const origin = [grip[0] - 0.108, grip[1] + 0.104, grip[2] - 0.03];
+    const C = BODY_COLORS;
+    pushItemBox(out, rig, origin, frame, 0, 0.04, 0, 0.142, 0.026, 0.026, C.iron);
+    pushItemBox(out, rig, origin, frame, -0.063, -0.024, 0, 0.024, 0.132, 0.026, C.iron);
+    pushItemBox(out, rig, origin, frame, 0.063, -0.024, 0, 0.024, 0.132, 0.026, C.iron);
+    pushItemBox(out, rig, origin, frame, 0, -0.098, 0, 0.172, 0.038, 0.172, C.iron);
+    pushItemBox(out, rig, origin, frame, 0, -0.073, 0, 0.096, 0.026, 0.096, C.iron);
+    pushItemBox(out, rig, origin, frame, 0, -0.3, 0, 0.162, 0.042, 0.162, C.iron);
+    pushItemBox(out, rig, origin, frame, 0, -0.326, 0, 0.12, 0.022, 0.12, C.iron);
+    for (const px of [-0.065, 0.065]) {
+      for (const pz of [-0.065, 0.065]) {
+        pushItemBox(out, rig, origin, frame, px, -0.2, pz, 0.026, 0.182, 0.026, C.iron);
+      }
+    }
+    pushItemBox(out, rig, origin, frame, 0, -0.2, 0, 0.108, 0.15, 0.108, C.glowWarm, 0.78);
+    pushItemBox(out, rig, origin, frame, 0, -0.197, 0, 0.042, 0.074, 0.042, C.glowHot, 1.0);
+    return;
+  }
+
+  if (itemId === 'journal') {
+    const frame = rigAxes(-0.46, 0.26, -0.12);
+    const origin = [grip[0] - 0.045, grip[1] + 0.075, grip[2] - 0.03];
+    const C = BODY_COLORS;
+    pushItemBox(out, rig, origin, frame, 0, 0, -0.02, 0.188, 0.252, 0.022, C.mossDark);
+    pushItemBox(out, rig, origin, frame, 0, 0, 0.002, 0.176, 0.238, 0.032, C.paper);
+    pushItemBox(out, rig, origin, frame, 0, 0, 0.022, 0.188, 0.252, 0.022, C.moss);
+    pushItemBox(out, rig, origin, frame, -0.089, 0, 0.001, 0.03, 0.252, 0.076, C.mossDark);
+    pushItemBox(out, rig, origin, frame, 0.052, 0, 0.036, 0.018, 0.205, 0.008, C.brass);
+    pushItemBox(out, rig, origin, frame, -0.018, 0.036, 0.036, 0.072, 0.056, 0.008, C.paper);
+    pushItemBox(out, rig, origin, frame, -0.018, 0.036, 0.04, 0.046, 0.012, 0.006, C.mossDark);
+    pushItemBox(out, rig, origin, frame, 0.014, -0.156, 0.03, 0.024, 0.074, 0.009, C.rust);
+    return;
+  }
+
+  if (itemId === 'pinecone') {
+    const frame = rigAxes(-0.08, 0.35, 0.14);
+    const origin = [grip[0] - 0.01, grip[1] + 0.074, grip[2] - 0.036];
+    const C = BODY_COLORS;
+    pushItemBox(out, rig, origin, frame, 0, 0.108, 0, 0.026, 0.056, 0.026, C.woodDark);
+    pushItemBox(out, rig, origin, frame, 0, 0, 0, 0.07, 0.158, 0.07, C.woodDark);
+    const tiers = [
+      { y: -0.058, r: 0.038, w: 0.074, h: 0.06, c: C.wood },
+      { y: -0.008, r: 0.045, w: 0.082, h: 0.064, c: C.woodLight },
+      { y: 0.042, r: 0.036, w: 0.07, h: 0.062, c: C.wood },
+    ];
+    for (let t = 0; t < tiers.length; t++) {
+      const tier = tiers[t];
+      for (let k = 0; k < 4; k++) {
+        const angle = k * (Math.PI / 2) + t * (Math.PI / 4);
+        const outer = rotateRigAxes(frame, 0, angle, 0);
+        pushItemBox(out, rig, origin, outer, 0, tier.y, tier.r, tier.w, tier.h, 0.054, tier.c);
+      }
+    }
+    pushItemBox(out, rig, origin, frame, 0, 0.088, 0, 0.044, 0.05, 0.044, C.woodLight);
+    pushItemBox(out, rig, origin, frame, 0, -0.09, 0, 0.036, 0.038, 0.036, C.woodDark);
+    return;
+  }
+
+  if (itemId === 'stone') {
+    const frame = rigAxes(0.16, 0.32, -0.22);
+    const origin = [grip[0] - 0.005, grip[1] + 0.058, grip[2] - 0.035];
+    const C = BODY_COLORS;
+    pushItemBox(out, rig, origin, frame, 0, 0, 0, 0.152, 0.1, 0.178, C.stone);
+    pushItemBox(out, rig, origin, frame, 0, 0.032, 0.02, 0.108, 0.044, 0.116, C.stoneLight);
+    pushItemBox(out, rig, origin, frame, -0.03, 0.045, 0.035, 0.042, 0.018, 0.05, C.feather);
+    return;
+  }
+
+  if (itemId === 'flower') {
+    const C = BODY_COLORS;
+    const anchor = [grip[0] + 0.005, grip[1], grip[2] - 0.025];
+    const base = [anchor[0], anchor[1] - 0.07, anchor[2] + 0.016];
+    const mid = [anchor[0] - 0.012, anchor[1] + 0.14, anchor[2] - 0.022];
+    const top = [anchor[0] - 0.036, anchor[1] + 0.29, anchor[2] - 0.07];
+    pushRigSegment(out, rig, base, mid, 0.024, 0.024, C.leaf);
+    pushRigSegment(out, rig, mid, top, 0.022, 0.022, C.leaf);
+    pushRigSegment(out, rig, mid, [mid[0] - 0.088, mid[1] + 0.052, mid[2] - 0.004], 0.046, 0.02, C.leafLight);
+    const leafBase = [mid[0], mid[1] + 0.042, mid[2]];
+    pushRigSegment(out, rig, leafBase, [leafBase[0] + 0.076, leafBase[1] + 0.04, leafBase[2] + 0.006], 0.042, 0.02, C.leafLight);
+    const flowerFrame = rigAxes(-0.38, 0.18, 0.15);
+    for (let k = 0; k < 6; k++) {
+      const petalFrame = rotateRigAxes(flowerFrame, 0, 0, k * (Math.PI / 3));
+      const petalColor = k % 2 === 0 ? C.petal : [0.92, 0.88, 0.79];
+      pushItemBox(out, rig, top, petalFrame, 0, 0.044, 0, 0.062, 0.038, 0.02, petalColor);
+    }
+    pushItemBox(out, rig, top, flowerFrame, 0, 0, 0.013, 0.044, 0.044, 0.032, C.pollen);
+    return;
+  }
+
+  if (itemId === 'feather') {
+    const frame = rigAxes(-0.1, 0.24, 0.26);
+    const origin = [grip[0], grip[1] - 0.055, grip[2] - 0.02];
+    const C = BODY_COLORS;
+    pushItemBox(out, rig, origin, frame, 0, 0.13, 0, 0.017, 0.32, 0.017, C.brass);
+    const tiers = [
+      { x: -0.004, y: 0.055, w: 0.058, h: 0.062, c: C.feather },
+      { x: -0.008, y: 0.103, w: 0.098, h: 0.072, c: C.feather },
+      { x: -0.008, y: 0.154, w: 0.11, h: 0.074, c: C.feather },
+      { x: -0.003, y: 0.204, w: 0.092, h: 0.072, c: C.feather },
+      { x: 0.004, y: 0.25, w: 0.07, h: 0.068, c: C.featherDark },
+      { x: 0.01, y: 0.286, w: 0.046, h: 0.056, c: C.featherDark },
+    ];
+    for (const tier of tiers) {
+      pushItemBox(out, rig, origin, frame, tier.x, tier.y, 0.002, tier.w, tier.h, 0.024, tier.c);
+    }
+    pushItemBox(out, rig, origin, frame, -0.003, 0.221, 0.003, 0.09, 0.013, 0.028, C.featherDark);
+    pushItemBox(out, rig, origin, frame, 0, 0.15, 0.014, 0.008, 0.295, 0.008, C.brass);
+    return;
+  }
+
+  if (itemId === 'map') {
+    const frame = rigAxes(-0.36, 0.24, 0.08);
+    const origin = [grip[0] - 0.04, grip[1] + 0.065, grip[2] - 0.032];
+    const C = BODY_COLORS;
+    const panels = [
+      { x: -0.078, z: 0.012, c: C.paper },
+      { x: 0, z: -0.005, c: C.paperShade },
+      { x: 0.078, z: 0.012, c: C.paper },
+    ];
+    for (const panel of panels) {
+      pushItemBox(out, rig, origin, frame, panel.x, 0, panel.z, 0.076, 0.235, 0.016, panel.c);
+    }
+    // Forest clumps, a dotted trail and a destination cross.
+    pushItemBox(out, rig, origin, frame, -0.082, 0.05, 0.025, 0.044, 0.062, 0.008, C.moss);
+    pushItemBox(out, rig, origin, frame, -0.062, -0.02, 0.025, 0.032, 0.042, 0.008, C.leaf);
+    pushItemBox(out, rig, origin, frame, -0.078, -0.07, 0.025, 0.024, 0.015, 0.008, C.rust);
+    pushItemBox(out, rig, origin, frame, -0.006, -0.032, 0.007, 0.022, 0.015, 0.008, C.rust);
+    pushItemBox(out, rig, origin, frame, 0.012, 0.012, 0.007, 0.022, 0.015, 0.008, C.rust);
+    pushItemBox(out, rig, origin, frame, 0.062, 0.048, 0.025, 0.024, 0.015, 0.008, C.rust);
+    const crossA = rotateRigAxes(frame, 0, 0, 0.785);
+    const crossB = rotateRigAxes(frame, 0, 0, -0.785);
+    pushItemBox(out, rig, origin, crossA, 0.068, 0.075, 0.025, 0.048, 0.012, 0.008, C.rust);
+    pushItemBox(out, rig, origin, crossB, 0.068, 0.075, 0.025, 0.048, 0.012, 0.008, C.rust);
+    pushItemBox(out, rig, origin, frame, 0.07, -0.06, 0.025, 0.05, 0.009, 0.008, C.brass);
+    pushItemBox(out, rig, origin, frame, 0.07, -0.06, 0.025, 0.009, 0.05, 0.008, C.brass);
+  }
+}
+
+function buildBodyInstances(pose, tanHalfFov, aspect, now) {
+  const c = Math.cos(pose.yaw), s = Math.sin(pose.yaw);
+  const rootY = terrainHeight(player.x, player.z) + player.jumpY;
+  const rig = {
+    c, s,
+    ox: player.x,
+    oy: rootY,
+    oz: player.z,
+    eyeLift: pose.y - (rootY + EYE_HEIGHT),
+    lateral: (pose.x - player.x) * c + (pose.z - player.z) * s,
+  };
+  const torsoRig = {
+    ...rig,
+    ox: rig.ox + s * BODY_BACK,
+    oz: rig.oz + c * BODY_BACK,
+  };
+  const out = [];
+
+  const gait = clamp(player.strideAmount, 0, 1.5);
+  const air = clamp(player.airAmount, 0, 1);
+  const phase = player.bobPhase;
+  const swing = Math.sin(phase);
+  const cosPhase = Math.cos(phase);
+  const torsoX = rig.lateral * 0.82;
+  const torsoY = rig.eyeLift;
+  const eyeY = EYE_HEIGHT + rig.eyeLift;
+  const fovScale = clamp(tanHalfFov / 0.726543, 0.72, 1.4);
+  const armAspect = clamp(aspect, 0.8, 2.3);
+  const time = reduceMotion ? 0 : now / 1000;
+  const breath = reduceMotion ? 0 : Math.sin(time * 1.45) * 0.005;
+  const heldId = HOTBAR_ITEMS[selectedSlot].id;
+  const holding = heldId !== 'hands';
+
+  // The pelvis dips at full stride by exactly enough to keep the stance leg
+  // planted, so IK never has to stretch or float a foot.
+  const strideNow = 0.205 * gait * Math.abs(swing);
+  const hipDrop = (LEG_TOTAL - Math.sqrt(Math.max(0.04, LEG_TOTAL * LEG_TOTAL - strideNow * strideNow))) * (1 - air);
+  const hipY = HIP_HEIGHT - hipDrop + torsoY * 0.25;
+  const hipZ = 0.008;
+
+  // ---- Legs ----
+  for (const side of [-1, 1]) {
+    const hip = [torsoX * 0.3 + side * 0.092, hipY, hipZ];
+    const gaitForward = -side * 0.205 * gait * swing;
+    const swingSide = side === -1 ? cosPhase : -cosPhase;
+    const gaitLift = 0.08 * gait * Math.pow(Math.max(0, swingSide), 1.45);
+    const airForward = side === -1 ? 0.1 : -0.118;
+    const airLift = side === -1 ? 0.085 : 0.12;
+    const forward = gaitForward * (1 - air) + airForward * air;
+    const lift = gaitLift * (1 - air) + airLift * air;
+    const { knee, ankle } = solveLegIK(hip, forward, lift, side);
+
+    pushRigSegment(out, torsoRig, hip, knee, 0.142, 0.156, BODY_COLORS.trousers);
+    pushRigSegment(out, torsoRig, knee, ankle, 0.114, 0.125, BODY_COLORS.trousersDark);
+
+    // Boot cuff follows the shin; the foot stays level on the ground and
+    // pitches toe-down through the swing and jump tuck.
+    const sdx = ankle[0] - knee[0], sdy = ankle[1] - knee[1], sdz = ankle[2] - knee[2];
+    const sl = Math.hypot(sdx, sdy, sdz) || 1;
+    const cuffTop = [ankle[0] + (sdx / sl) * 0.155, ankle[1] + (sdy / sl) * 0.155, ankle[2] + (sdz / sl) * 0.155];
+    pushRigSegment(out, torsoRig, cuffTop, ankle, 0.128, 0.144, BODY_COLORS.boots);
+
+    const footFrame = rigAxes(-lift * 1.05 - air * 0.16, 0, 0);
+    const foot = rigFramePoint(ankle, footFrame, 0, -0.028, -0.068);
+    pushRigPart(out, torsoRig, foot[0], foot[1], foot[2], footFrame.ax, footFrame.ay, footFrame.az, 0.124, 0.076, 0.252, BODY_COLORS.boots);
+    const toe = rigFramePoint(ankle, footFrame, 0, -0.029, -0.162);
+    pushRigPart(out, torsoRig, toe[0], toe[1], toe[2], footFrame.ax, footFrame.ay, footFrame.az, 0.114, 0.064, 0.068, BODY_COLORS.bootToe);
+    const sole = rigFramePoint(ankle, footFrame, 0, -0.066, -0.068);
+    pushRigPart(out, torsoRig, sole[0], sole[1], sole[2], footFrame.ax, footFrame.ay, footFrame.az, 0.13, 0.026, 0.26, BODY_COLORS.sole);
+  }
+
+  // ---- Arms, hands and held item ----
+  // Camera basis in body-local space, including pitch and head-bob roll. The
+  // hands and anything they hold are anchored in view space so they stay in
+  // the lower corners whether the walker looks at the sky or at their boots.
+  const sinPitch = Math.sin(pose.pitch);
+  const cosPitch = Math.cos(pose.pitch);
+  const sinRoll = Math.sin(pose.roll || 0);
+  const cosRoll = Math.cos(pose.roll || 0);
+  const camRight = [cosRoll, cosPitch * sinRoll, sinPitch * sinRoll];
+  const camUp = [-sinRoll, cosPitch * cosRoll, sinPitch * cosRoll];
+  const camForward = [0, sinPitch, -cosPitch];
+  const camLocal = [rig.lateral, eyeY, 0];
+
+  let gripPoint = null;
+  let foreDir = null;
+  for (const side of [-1, 1]) {
+    const shoulder = [torsoX + side * 0.235, 1.402 + torsoY, BODY_BACK + 0.004];
+
+    // Normalised screen anchors: sx in half-widths, sy in half-heights,
+    // depth in metres. This keeps the hands in view at every FOV and aspect.
+    let sx = side > 0 ? 0.44 : -0.47;
+    let sy = side > 0 ? -0.67 : -0.735;
+    let depth = side > 0 ? 0.545 : 0.52;
+    if (holding) {
+      if (side > 0) { sx = 0.405; sy = -0.5; depth = 0.565; }
+      else { sx = -0.47; sy = -0.755; depth = 0.525; }
+    }
+
+    const armSwing = side * swing * clamp(gait, 0, 1.3);
+    const swingGain = holding && side > 0 ? 0.5 : 1;
+    depth += armSwing * 0.092 * swingGain;
+    sy -= Math.abs(armSwing) * 0.028;
+    sy += Math.sin(phase * 2 + 0.45) * 0.011 * clamp(gait, 0, 1.3);
+    sy += breath * 0.45;
+    sx += side * air * 0.05;
+    sy -= air * 0.12;
+    depth -= air * 0.03;
+
+    const xc = sx * depth * tanHalfFov * armAspect;
+    const yc = sy * depth * tanHalfFov;
+    const wrist = [
+      camLocal[0] + camRight[0] * xc + camUp[0] * yc + camForward[0] * depth,
+      camLocal[1] + camRight[1] * xc + camUp[1] * yc + camForward[1] * depth,
+      camLocal[2] + camRight[2] * xc + camUp[2] * yc + camForward[2] * depth,
+    ];
+    const mixT = 0.34;
+    const elbowOut = side * (0.078 * fovScale + air * 0.05);
+    const elbowDown = 0.185 * fovScale;
+    const elbow = [
+      shoulder[0] + (wrist[0] - shoulder[0]) * mixT + camRight[0] * elbowOut - camUp[0] * elbowDown - camForward[0] * 0.022,
+      shoulder[1] + (wrist[1] - shoulder[1]) * mixT + camRight[1] * elbowOut - camUp[1] * elbowDown - camForward[1] * 0.022,
+      shoulder[2] + (wrist[2] - shoulder[2]) * mixT + camRight[2] * elbowOut - camUp[2] * elbowDown - camForward[2] * 0.022,
+    ];
+
+    pushRigSegment(out, rig, shoulder, elbow, 0.14, 0.148, BODY_COLORS.jacket);
+    pushRigSegment(out, rig, elbow, wrist, 0.115, 0.126, BODY_COLORS.jacket);
+
+    const fdx = wrist[0] - elbow[0], fdy = wrist[1] - elbow[1], fdz = wrist[2] - elbow[2];
+    const fl = Math.hypot(fdx, fdy, fdz) || 1;
+    const fore = [fdx / fl, fdy / fl, fdz / fl];
+
+    // Elbow patch, knit cuff and rounded hand.
+    const patchEnd = [elbow[0] + fore[0] * 0.085, elbow[1] + fore[1] * 0.085, elbow[2] + fore[2] * 0.085];
+    pushRigSegment(out, rig, elbow, patchEnd, 0.122, 0.134, BODY_COLORS.jacketDark);
+    const cuffStart = [wrist[0] - fore[0] * 0.07, wrist[1] - fore[1] * 0.07, wrist[2] - fore[2] * 0.07];
+    const cuffEnd = [wrist[0] + fore[0] * 0.005, wrist[1] + fore[1] * 0.005, wrist[2] + fore[2] * 0.005];
+    pushRigSegment(out, rig, cuffStart, cuffEnd, 0.124, 0.134, BODY_COLORS.jacketDark);
+
+    const rightHolding = holding && side > 0;
+    const handLength = rightHolding ? 0.108 : 0.12;
+    const handEnd = [wrist[0] + fore[0] * handLength, wrist[1] + fore[1] * handLength, wrist[2] + fore[2] * handLength];
+    pushRigSegment(out, rig, wrist, handEnd, rightHolding ? 0.094 : 0.08, rightHolding ? 0.104 : 0.088, BODY_COLORS.skin);
+    // Thumb resting on the inner side of the palm.
+    const palm = [wrist[0] + fore[0] * 0.06, wrist[1] + fore[1] * 0.06, wrist[2] + fore[2] * 0.06];
+    const thumbA = [palm[0] - side * 0.035, palm[1] + 0.006, palm[2] - 0.006];
+    const thumbB = [palm[0] - side * 0.052, palm[1] + 0.028, palm[2] - 0.032];
+    pushRigSegment(out, rig, thumbA, thumbB, 0.034, 0.038, BODY_COLORS.skin);
+
+    if (side > 0) {
+      gripPoint = [wrist[0] + fore[0] * 0.07, wrist[1] + fore[1] * 0.07 + 0.008, wrist[2] + fore[2] * 0.07 - 0.012];
+      foreDir = fore;
+    }
+  }
+
+  if (gripPoint && foreDir) {
+    const rel = [
+      gripPoint[0] - camLocal[0],
+      gripPoint[1] - camLocal[1],
+      gripPoint[2] - camLocal[2],
+    ];
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const gripView = [dot(rel, camRight), dot(rel, camUp), -dot(rel, camForward)];
+    const foreView = [dot(foreDir, camRight), dot(foreDir, camUp), -dot(foreDir, camForward)];
+    const itemOut = [];
+    pushHeldItem(itemOut, { c: 1, s: 0, ox: 0, oy: 0, oz: 0 }, heldId, gripView, foreView, time, -camLocal[1]);
+    // The view-space model is placed straight into the world, matching the
+    // space the limb instances were written in.
+    const toWorld = (v) => [c * v[0] - s * v[2], v[1], s * v[0] + c * v[2]];
+    transformViewInstances(
+      out, itemOut, [pose.x, pose.y, pose.z],
+      toWorld(camRight), toWorld(camUp), toWorld(camForward),
+    );
+  }
+  return new Float32Array(out);
+}
+
 function createGroundMesh(gl, program) {
   const positive = [];
   const rings = [
@@ -1698,6 +2492,7 @@ function createRenderer() {
   const groundProgram = createProgram(gl, GROUND_VERTEX_SHADER, GROUND_FRAGMENT_SHADER);
   const grassProgram = createProgram(gl, GRASS_VERTEX_SHADER, GRASS_FRAGMENT_SHADER);
   const treeProgram = createProgram(gl, TREE_VERTEX_SHADER, TREE_FRAGMENT_SHADER);
+  const bodyProgram = createProgram(gl, BODY_VERTEX_SHADER, BODY_FRAGMENT_SHADER);
 
   const skyUniforms = getUniforms(gl, skyProgram, [
     'uCamRight', 'uCamUp', 'uCamForward', 'uSunDir', 'uMoonDir', 'uSunHorizon',
@@ -1719,6 +2514,9 @@ function createRenderer() {
     'uTime', 'uWind', 'uWindDir', 'uFadeStart', 'uFadeEnd',
     'uFogDensity', 'uFogPower', 'uHorizonCol', 'uGlowTint',
   ]);
+  const bodyUniforms = getUniforms(gl, bodyProgram, [
+    'uViewProj', 'uCamPos', 'uLightDir', 'uKeyColor', 'uAmbientColor', 'uBodyGlow',
+  ]);
 
   // Fullscreen triangle for the sky.
   const skyVao = gl.createVertexArray();
@@ -1737,6 +2535,7 @@ function createRenderer() {
     mesh: createGrassMesh(gl, layer, worldGrassSeeds[index]),
   }));
   const treeMesh = createTreeMesh(gl);
+  const bodyMesh = createBodyMesh(gl);
 
   const software = isSoftwareRenderer(gl);
   const aniso = software
@@ -1749,9 +2548,9 @@ function createRenderer() {
   const lodBias = aniso ? 0 : -0.65;
 
   return {
-    gl, skyProgram, groundProgram, grassProgram, treeProgram,
-    skyUniforms, groundUniforms, grassUniforms, treeUniforms,
-    skyVao, groundMesh, grassLayers, treeMesh, groundTexture, lodBias,
+    gl, skyProgram, groundProgram, grassProgram, treeProgram, bodyProgram,
+    skyUniforms, groundUniforms, grassUniforms, treeUniforms, bodyUniforms,
+    skyVao, groundMesh, grassLayers, treeMesh, bodyMesh, groundTexture, lodBias,
     software, aniso, maxAniso,
   };
 }
@@ -1825,6 +2624,8 @@ const player = {
   grounded: true,
   bobPhase: 0,
   bobAmount: 0,
+  strideAmount: 0,
+  airAmount: 0,
   fov: BASE_FOV,
 };
 
@@ -2051,6 +2852,8 @@ function resetWalk() {
   player.grounded = true;
   player.bobPhase = 0;
   player.bobAmount = 0;
+  player.strideAmount = 0;
+  player.airAmount = 0;
   player.fov = settings.fov;
 
   walked = 0;
@@ -2360,6 +3163,12 @@ window.addEventListener('keydown', (event) => {
     return;
   }
 
+  const digit = /^(?:Digit|Numpad)([1-9])$/.exec(event.code);
+  if (digit) {
+    selectSlot(Number(digit[1]) - 1);
+    return;
+  }
+
   keys.add(event.code);
   if (event.code === 'Space') jumpBuffer = JUMP_BUFFER_TIME;
 });
@@ -2390,6 +3199,26 @@ pauseBtn.addEventListener('click', (event) => {
   event.stopPropagation();
   pauseGame();
 });
+
+for (const slot of hotbarSlots) {
+  slot.addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (state !== 'playing') return;
+    selectSlot(Number(slot.dataset.slot));
+    blurActiveElement();
+  });
+}
+
+window.addEventListener('wheel', (event) => {
+  if (state !== 'playing' || settingsOpen) return;
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
+  if (Math.abs(delta) < 4) return;
+  event.preventDefault();
+  const now = performance.now();
+  if (now - lastHotbarWheel < 90) return;
+  lastHotbarWheel = now;
+  selectSlot(selectedSlot + (delta > 0 ? 1 : -1));
+}, { passive: false });
 
 fovInput.addEventListener('input', () => {
   settings.fov = clamp(Math.round(Number(fovInput.value) || DEFAULT_SETTINGS.fov), FOV_MIN, FOV_MAX);
@@ -2495,6 +3324,12 @@ function update(dt) {
   player.bobAmount += (bobTarget - player.bobAmount) * (1 - Math.exp(-9 * dt));
   if (player.grounded) player.bobPhase += speed * dt * 1.95;
 
+  // Limb gait and airborne pose blend. Reduced motion keeps the rig still.
+  const strideTarget = reduceMotion ? 0 : clamp(speed / WALK_SPEED, 0, 1.5);
+  const airTarget = player.grounded ? 0 : 1;
+  player.strideAmount += (strideTarget - player.strideAmount) * (1 - Math.exp(-10 * dt));
+  player.airAmount += (airTarget - player.airAmount) * (1 - Math.exp(-13 * dt));
+
   // ---- Field of view ----
   const fovTarget = settings.fov + (wantRun && hasInput ? SPRINT_FOV_BOOST : 0);
   player.fov += (fovTarget - player.fov) * (1 - Math.exp(-5.5 * dt));
@@ -2590,9 +3425,9 @@ function render(now) {
   if (!renderer || contextLost) return;
 
   const {
-    gl, skyProgram, groundProgram, grassProgram, treeProgram,
-    skyUniforms, groundUniforms, grassUniforms, treeUniforms,
-    skyVao, groundMesh, grassLayers, treeMesh, groundTexture, lodBias,
+    gl, skyProgram, groundProgram, grassProgram, treeProgram, bodyProgram,
+    skyUniforms, groundUniforms, grassUniforms, treeUniforms, bodyUniforms,
+    skyVao, groundMesh, grassLayers, treeMesh, bodyMesh, groundTexture, lodBias,
   } = renderer;
   const pose = getCameraPose(now);
 
@@ -2749,6 +3584,29 @@ function render(now) {
     gl.uniform1f(grassUniforms.uFadeEnd, layer.fadeEnd);
     gl.bindVertexArray(mesh.vao);
     gl.drawElementsInstanced(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_SHORT, 0, mesh.instances);
+  }
+
+  // ---- Pass 5: first-person walker (arms, legs and held item) ----
+  if (state !== 'title') {
+    const bodyInstances = buildBodyInstances(pose, tanHalfFov, aspect, now);
+    if (bodyInstances.length > 0) {
+      uploadBodyInstances(renderer, bodyInstances);
+      gl.useProgram(bodyProgram);
+      gl.bindVertexArray(bodyMesh.vao);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LEQUAL);
+      gl.depthMask(true);
+      gl.disable(gl.CULL_FACE);
+      gl.disable(gl.BLEND);
+      gl.uniformMatrix4fv(bodyUniforms.uViewProj, false, viewProj);
+      gl.uniform3f(bodyUniforms.uCamPos, pose.x, pose.y, pose.z);
+      gl.uniform3f(bodyUniforms.uLightDir, lightDir[0], lightDir[1], lightDir[2]);
+      gl.uniform3f(bodyUniforms.uKeyColor, palette.key[0], palette.key[1], palette.key[2]);
+      gl.uniform3f(bodyUniforms.uAmbientColor, palette.ambient[0], palette.ambient[1], palette.ambient[2]);
+      const lanternLit = HOTBAR_ITEMS[selectedSlot].id === 'lantern' ? 0.12 + 0.5 * (1 - cycle.sunVis) : 0;
+      gl.uniform3f(bodyUniforms.uBodyGlow, 1.0 * lanternLit, 0.64 * lanternLit, 0.3 * lanternLit);
+      gl.drawElementsInstanced(gl.TRIANGLES, bodyMesh.indexCount, gl.UNSIGNED_SHORT, 0, bodyMesh.instanceCount);
+    }
   }
   gl.bindVertexArray(null);
 }
