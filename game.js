@@ -117,6 +117,9 @@ function makePerson(zombie=false,deer=false){
  return g;
 }
 const player=makePerson();player.position.set(0,heightAt(0,0),0);scene.add(player);
+// Initialize the third-person camera immediately, before the player presses Start.
+camera.position.set(player.position.x, player.position.y + 4.6, player.position.z + 7.2);
+camera.lookAt(player.position.x, player.position.y + 1.2, player.position.z);
 const entities=[];
 function addEntity(kind,x,z){const g=makePerson(kind==='zombie',kind==='deer');g.position.set(x,heightAt(x,z),z);scene.add(g);entities.push({kind,mesh:g,hp:kind==='zombie'?65:kind==='wolf'?45:35,alive:true,phase:rand()*8,attack:0,homeX:x,homeZ:z});}
 for(let i=0;i<13;i++){let x,z;do{x=(rand()-.5)*340;z=(rand()-.5)*340;}while(Math.hypot(x,z)<40);addEntity(i%4===0?'zombie':'deer',x,z);}
@@ -131,6 +134,7 @@ for(let i=0;i<3;i++){const log=new THREE.Mesh(new THREE.CylinderGeometry(.12,.14
 
 const state={health:100,stamina:100,hunger:100,thirst:100,inventory:{wood:0,stone:0,berry:0,herb:0,meat:0,torch:0,spear:0,bandage:0},day:1,minutes:8*60,alive:true,started:false,paused:false,selected:0,dropSelection:'wood',hasFire:false,attacking:0,chopCooldown:0,toastTimer:0,objective:0,discoveries:0};
 const keys={};let yaw=0, pitch=.16, last=performance.now(), clockTime=0;
+let moveForward=0, moveSide=0, touchRunning=false;
 const slots=[{item:'hatchet',icon:'⛏',label:'HATCHET'},{item:'spear',icon:'↗',label:'SPEAR'},{item:'torch',icon:'♨',label:'TORCH'},{item:'berry',icon:'●',label:'BERRIES'}];
 
 function toast(text){const el=$('toast');el.textContent=text;el.classList.add('show');state.toastTimer=2.5;}
@@ -176,15 +180,15 @@ function craft(r){if(!canCraft(r)){toast('NOT ENOUGH MATERIALS');return;}for(con
 // Touch joystick and action buttons provide movement and actions.
 if(isMobile){
  let pad=$('move-pad'),knob=$('joystick-knob'),touchOrigin=null;
- const resetJoystick=()=>{touchOrigin=null;knob.style.transform='translate(-50%, -50%)';keys.KeyW=keys.KeyS=keys.KeyA=keys.KeyD=false;};
+ const resetJoystick=()=>{touchOrigin=null;moveForward=0;moveSide=0;knob.style.transform='translate(-50%, -50%)';};
  pad.addEventListener('touchstart',e=>{e.preventDefault();const t=e.changedTouches[0],r=pad.getBoundingClientRect();touchOrigin={x:r.left+r.width/2,y:r.top+r.height/2,id:t.identifier};},{passive:false});
- pad.addEventListener('touchmove',e=>{e.preventDefault();if(!touchOrigin)return;const t=[...e.changedTouches].find(v=>v.identifier===touchOrigin.id)||e.touches[0];if(!t)return;let dx=t.clientX-touchOrigin.x,dy=t.clientY-touchOrigin.y;const max=40,r=Math.hypot(dx,dy);if(r>max){dx=dx/r*max;dy=dy/r*max;}knob.style.transform=`translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;keys.KeyW=dy<-8;keys.KeyS=dy>8;keys.KeyA=dx<-8;keys.KeyD=dx>8;},{passive:false});
+ pad.addEventListener('touchmove',e=>{e.preventDefault();if(!touchOrigin)return;const t=[...e.changedTouches].find(v=>v.identifier===touchOrigin.id)||e.touches[0];if(!t)return;let dx=t.clientX-touchOrigin.x,dy=t.clientY-touchOrigin.y;const max=40,r=Math.hypot(dx,dy);if(r>max){dx=dx/r*max;dy=dy/r*max;}knob.style.transform=`translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;moveSide=clamp(dx/max,-1,1);moveForward=clamp(-dy/max,-1,1);},{passive:false});
  pad.addEventListener('touchend',resetJoystick,{passive:false});pad.addEventListener('touchcancel',resetJoystick,{passive:false});
  let lookTouch=null;
  renderer.domElement.addEventListener('touchstart',e=>{if(!state.started||state.paused)return;const t=e.changedTouches[0],r=pad.getBoundingClientRect();if(t.clientX<r.right+30)return;lookTouch={x:t.clientX,y:t.clientY,id:t.identifier};},{passive:true});
  renderer.domElement.addEventListener('touchmove',e=>{if(!lookTouch)return;const t=[...e.changedTouches].find(v=>v.identifier===lookTouch.id);if(!t)return;const dx=t.clientX-lookTouch.x,dy=t.clientY-lookTouch.y;yaw-=dx*.004;pitch=clamp(pitch-dy*.003,-.16,.55);lookTouch={x:t.clientX,y:t.clientY,id:t.identifier};},{passive:true});
  renderer.domElement.addEventListener('touchend',()=>{lookTouch=null;},{passive:true});
- document.querySelectorAll('.touch-actions button').forEach(b=>{const a=b.dataset.action;b.addEventListener('touchstart',e=>{e.preventDefault();if(a==='attack')attack();if(a==='interact')interact();if(a==='drop')dropItem();if(a==='run')keys.ShiftLeft=true;},{passive:false});b.addEventListener('touchend',()=>{if(a==='run')keys.ShiftLeft=false;},{passive:true});});
+ document.querySelectorAll('.touch-actions button').forEach(b=>{const a=b.dataset.action;b.addEventListener('touchstart',e=>{e.preventDefault();if(a==='attack')attack();if(a==='interact')interact();if(a==='drop')dropItem();if(a==='run')touchRunning=true;},{passive:false});b.addEventListener('touchend',()=>{if(a==='run')touchRunning=false;},{passive:true});b.addEventListener('touchcancel',()=>{if(a==='run')touchRunning=false;},{passive:true});});
 }
 
 const mini=$('minimap'),mctx=mini.getContext('2d');
@@ -212,8 +216,8 @@ function updateEntities(dt){
  if($('player-state').textContent==='UNDER ATTACK'&&entities.every(e=>!e.alive||e.kind!=='zombie'||Math.hypot(e.mesh.position.x-player.position.x,e.mesh.position.z-player.position.z)>2.3))$('player-state').textContent='SURVIVOR';
 }
 function updatePlayer(dt){
- const f=(keys.KeyW?1:0)-(keys.KeyS?1:0),s=(keys.KeyD?1:0)-(keys.KeyA?1:0);const moving=f!==0||s!==0;
- const running=(keys.ShiftLeft||keys.ShiftRight)&&state.stamina>1&&moving;const speed=running?7.2:4.1;
+ const f=moveForward,s=moveSide;const moving=Math.hypot(f,s)>.08;
+ const running=touchRunning&&state.stamina>1&&moving;const speed=running?7.2:4.1;
  if(moving){const len=Math.hypot(f,s),forwardX=Math.sin(yaw),forwardZ=-Math.cos(yaw),rightX=Math.cos(yaw),rightZ=Math.sin(yaw);const mx=(forwardX*f+rightX*s)/len,mz=(forwardZ*f+rightZ*s)/len;player.position.x+=mx*speed*dt;player.position.z+=mz*speed*dt;player.rotation.y=Math.atan2(mx,-mz);}
  player.position.x=clamp(player.position.x,-WORLD/2+4,WORLD/2-4);player.position.z=clamp(player.position.z,-WORLD/2+4,WORLD/2-4);player.position.y=heightAt(player.position.x,player.position.z);
  if(moving){for(const limb of player.children){if(limb.userData.leg)limb.rotation.x=Math.sin(clockTime*(running?13:8))*.38;}}
