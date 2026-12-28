@@ -51,7 +51,7 @@ function makeTree(x,z,scale=1){
  const g=new THREE.Group(); const y=heightAt(x,z); g.position.set(x,y,z); g.scale.setScalar(scale);
  const trunk=new THREE.Mesh(trunkGeo,barkMat); trunk.position.y=1.35; trunk.castShadow=true; g.add(trunk);
  for(let i=0;i<3;i++){const crown=new THREE.Mesh(coneGeo,leafMats[Math.floor(rand()*leafMats.length)]); crown.position.y=2.15+i*.78; crown.scale.set(1.45-i*.12,2.35-i*.12,1.45-i*.12); crown.castShadow=true; crown.receiveShadow=true; g.add(crown);}
- scene.add(g); trees.push({x,z,r:1.1*scale});
+ scene.add(g); trees.push({x,z,r:1.1*scale,scale,mesh:g,hp:3+Math.ceil(scale*1.5)});
 }
 for(let i=0;i<260;i++){
  let x=(rand()-.5)*(WORLD-24),z=(rand()-.5)*(WORLD-24);
@@ -73,6 +73,8 @@ function addResource(type,x,z,count=1){
  } else if(type==='berry'){
   mesh=new THREE.Group();const bush=new THREE.Mesh(new THREE.IcosahedronGeometry(.48,1),new THREE.MeshStandardMaterial({color:0x536b43,roughness:1}));bush.scale.set(1,.68,1);bush.position.y=.36;mesh.add(bush);
   for(let i=0;i<5;i++){const berry=new THREE.Mesh(new THREE.SphereGeometry(.075,8,6),new THREE.MeshStandardMaterial({color:i%2?0xb14743:0x873c4d,roughness:.55}));const a=i*1.27;berry.position.set(Math.cos(a)*.34,.47+(i%2)*.12,Math.sin(a)*.34);mesh.add(berry);}
+ }else if(type==='meat'){
+  mesh=new THREE.Mesh(new THREE.DodecahedronGeometry(.28,0),new THREE.MeshStandardMaterial({color:0x9b5146,roughness:.8}));mesh.scale.set(1.25,.62,.8);mesh.castShadow=true;
  }else{
   mesh=new THREE.Group();for(let i=0;i<4;i++){const leaf=new THREE.Mesh(new THREE.SphereGeometry(.16,7,6),new THREE.MeshStandardMaterial({color:i%2?0x8c9a5b:0x64784a,roughness:1}));leaf.scale.set(.7,1.5,.5);leaf.position.set(Math.sin(i*1.7)*.13,.22+i*.04,Math.cos(i*1.7)*.13);mesh.add(leaf);}
  }
@@ -126,7 +128,7 @@ const fireLight=new THREE.PointLight(0xff8139,0,14);fireLight.position.y=1;camp.
 const flame=new THREE.Mesh(new THREE.ConeGeometry(.22,.8,6),new THREE.MeshBasicMaterial({color:0xff9d43,transparent:true,opacity:.9}));flame.position.y=.62;flame.visible=false;camp.add(flame);
 for(let i=0;i<3;i++){const log=new THREE.Mesh(new THREE.CylinderGeometry(.12,.14,1.05,7),barkMat);log.rotation.z=Math.PI/2;log.rotation.y=i*1.05;log.position.set(0,.27,0);camp.add(log);}
 
-const state={health:100,stamina:100,hunger:100,thirst:100,inventory:{wood:0,stone:0,berry:0,herb:0,meat:0,torch:0,spear:0,bandage:0},day:1,minutes:8*60,alive:true,started:false,paused:false,selected:0,hasFire:false,attacking:0,toastTimer:0,objective:0,discoveries:0};
+const state={health:100,stamina:100,hunger:100,thirst:100,inventory:{wood:0,stone:0,berry:0,herb:0,meat:0,torch:0,spear:0,bandage:0},day:1,minutes:8*60,alive:true,started:false,paused:false,selected:0,dropSelection:'wood',hasFire:false,attacking:0,chopCooldown:0,toastTimer:0,objective:0,discoveries:0};
 const keys={};let yaw=0, pitch=.16, last=performance.now(), clockTime=0, mouseDown=false;
 const slots=[{item:'hatchet',icon:'⛏',label:'HATCHET'},{item:'spear',icon:'↗',label:'SPEAR'},{item:'torch',icon:'♨',label:'TORCH'},{item:'berry',icon:'●',label:'BERRIES'}];
 
@@ -139,8 +141,8 @@ function updateHUD(){
  $('clock').textContent=`DAY ${String(state.day).padStart(2,'0')} · ${String(hours).padStart(2,'0')}:${String(mins).padStart(2,'0')}`;
  const phase=state.minutes<360||state.minutes>1140; $('weather').textContent=phase?'PINE RIDGE · NIGHTFALL':'PINE RIDGE · CLEAR';
  const inv=$('inventory');inv.innerHTML='';
- for(const key of ['wood','stone','berry','herb']){const s=document.createElement('div');s.className='inventory-slot';s.innerHTML=`${resourceSpecs[key].icon}<small>${state.inventory[key]}</small>`;inv.appendChild(s);}
- const bar=$('hotbar');bar.innerHTML='';slots.forEach((s,i)=>{const el=document.createElement('div');el.className='hot-slot'+(state.selected===i?' selected':'');el.innerHTML=`<span>${i+1}</span>${s.icon}<small>${s.item==='berry'?state.inventory.berry:s.item==='spear'?state.inventory.spear:s.item==='torch'?state.inventory.torch:'∞'}</small>`;bar.appendChild(el);});
+ for(const key of ['wood','stone','berry','herb','meat']){const s=document.createElement('button');s.type='button';s.className='inventory-slot'+(state.dropSelection===key?' selected':'');s.title=`Select ${resourceSpecs[key].name} to drop`;s.innerHTML=`${resourceSpecs[key].icon}<small>${state.inventory[key]}</small>`;s.addEventListener('click',()=>{state.dropSelection=key;toast(`DROP SELECTED · ${resourceSpecs[key].name.toUpperCase()}`);updateHUD();});inv.appendChild(s);}
+ const bar=$('hotbar');bar.innerHTML='';slots.forEach((s,i)=>{const el=document.createElement('button');el.type='button';el.className='hot-slot'+(state.selected===i?' selected':'');el.dataset.slot=i;el.innerHTML=`<span>${i+1}</span>${s.icon}<small>${s.item==='berry'?state.inventory.berry:s.item==='spear'?state.inventory.spear:s.item==='torch'?state.inventory.torch:'∞'}</small>`;el.addEventListener('click',()=>{state.selected=i;updateHUD();});bar.appendChild(el);});
  const objective=state.objective===0?'Gather 3 wood and 2 stone to prepare for the night.':state.objective===1?'Make a campfire. The cold is coming.':state.objective===2?'Find the lookout tower to the northeast.':'The radio signal is coming from somewhere beyond the ridge.';
  $('objective-text').textContent=objective;
 }
@@ -171,15 +173,20 @@ function craft(r){if(!canCraft(r)){toast('NOT ENOUGH MATERIALS');return;}for(con
 window.addEventListener('keydown',e=>{keys[e.code]=true;if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault();if(e.repeat)return;
  if(e.code==='Escape'){if(!$('craft-panel').classList.contains('hidden'))toggleCraft(false);else if(state.paused) $('resume-button').click();else pause();}
  if(e.code==='KeyC'&&state.started)toggleCraft();if(e.code==='KeyE'&&state.started)interact();
- if(e.code==='Space'&&state.started)attack();if(/^Digit[1-4]$/.test(e.code))state.selected=Number(e.code.slice(-1))-1;
+ if(e.code==='Space'&&state.started)attack();if(e.code==='KeyQ'&&state.started)dropItem();if(/^Digit[1-4]$/.test(e.code)){state.selected=Number(e.code.slice(-1))-1;updateHUD();}
 });window.addEventListener('keyup',e=>keys[e.code]=false);
 renderer.domElement.addEventListener('click',()=>{if(state.started&&!state.paused&&document.pointerLockElement!==renderer.domElement&&!isMobile)renderer.domElement.requestPointerLock?.();});
 document.addEventListener('mousemove',e=>{if(document.pointerLockElement===renderer.domElement&&state.started&&!state.paused){yaw-=e.movementX*.0024;pitch=clamp(pitch-e.movementY*.0015,-.16,.55);}});
-document.addEventListener('mousedown',e=>{if(e.button===0&&state.started&&!state.paused){attack();}});
+document.addEventListener('mousedown',e=>{if(e.button===0&&e.target===renderer.domElement&&state.started&&!state.paused){attack();}});
 
 function closestProp(){let best=null,dist=3.3;for(const p of props){const d=Math.hypot(player.position.x-p.position.x,player.position.z-p.position.z);if(d<dist){dist=d;best=p;}}return best;}
+function closestTree(){let best=null,dist=4.1;for(const t of trees){const d=Math.hypot(player.position.x-t.x,player.position.z-t.z);if(d<dist){dist=d;best=t;}}return best;}
+function chopTree(tree){if(!tree||state.chopCooldown>0)return;if(state.stamina<4){toast('TOO EXHAUSTED TO SWING');return;}state.chopCooldown=.42;state.stamina=Math.max(0,state.stamina-4);tree.hp--;tree.mesh.rotation.z=(3+Math.ceil(tree.scale*1.5)-tree.hp)*.012;tree.mesh.rotation.x=Math.sin(tree.hp*8)*.008;if(tree.hp>0){toast(`CHOPPING PINE · ${tree.hp} ${tree.hp===1?'HIT':'HITS'} LEFT`);updateHUD();return;}
+ scene.remove(tree.mesh);const stump=new THREE.Mesh(new THREE.CylinderGeometry(.3*tree.scale,.42*tree.scale,.34*tree.scale,7),barkMat);stump.position.set(tree.x,heightAt(tree.x,tree.z)+.17*tree.scale,tree.z);stump.rotation.x=.06;stump.castShadow=true;scene.add(stump);trees.splice(trees.indexOf(tree),1);const wood=2+Math.floor(tree.scale*1.5);addResource('wood',tree.x,tree.z,wood);toast(`PINE FELLED · +${wood} WOOD`);updateHUD();}
+function dropItem(){if(!state.started||state.paused)return;const slotItem=slots[state.selected].item;const preferred=['berry','spear','torch'].includes(slotItem)&&state.inventory[slotItem]>0?slotItem:state.dropSelection; if(!state.inventory[preferred]){toast(`NO ${preferred.toUpperCase()} TO DROP`);return;}state.inventory[preferred]--;const x=player.position.x+Math.sin(yaw)*1.25,z=player.position.z-Math.cos(yaw)*1.25;addResource(preferred,x,z,1);toast(`DROPPED 1 ${resourceSpecs[preferred]?.name.toUpperCase()||preferred.toUpperCase()}`);updateHUD();}
 function interact(){if(state.paused||!state.started)return;
  const p=closestProp();if(p){const {type,count}=p.userData;state.inventory[type]=(state.inventory[type]||0)+count;scene.remove(p);props.splice(props.indexOf(p),1);toast(`+${count} ${resourceSpecs[type].name.toUpperCase()}`);updateHUD();if(state.objective===0&&state.inventory.wood>=3&&state.inventory.stone>=2)state.objective=1;return;}
+ const tree=closestTree();if(tree){chopTree(tree);return;}
  const d=Math.hypot(player.position.x+47,player.position.z+63);if(d<22){state.thirst=Math.min(100,state.thirst+34);toast('FRESH WATER · THIRST RESTORED');return;}
  if(Math.hypot(player.position.x+5,player.position.z-4)<3.5){if(state.hasFire){state.health=Math.min(100,state.health+14);state.stamina=100;toast('YOU REST BY THE FIRE · +HEALTH');}else toast('A CAMPFIRE COULD KEEP YOU ALIVE');return;}
  const td=Math.hypot(player.position.x-towerX,player.position.z-towerZ);if(td<6){if(state.objective<3)state.objective=3;state.discoveries++;state.health=Math.min(100,state.health+8);toast('LOOKOUT REACHED · SIGNAL TO THE NORTH');return;}
@@ -201,7 +208,7 @@ if(isMobile){
  renderer.domElement.addEventListener('touchstart',e=>{if(!state.started||state.paused)return;const t=e.changedTouches[0],r=pad.getBoundingClientRect();if(t.clientX<r.right+30)return;lookTouch={x:t.clientX,y:t.clientY,id:t.identifier};},{passive:true});
  renderer.domElement.addEventListener('touchmove',e=>{if(!lookTouch)return;const t=[...e.changedTouches].find(v=>v.identifier===lookTouch.id);if(!t)return;const dx=t.clientX-lookTouch.x,dy=t.clientY-lookTouch.y;yaw-=dx*.004;pitch=clamp(pitch-dy*.003,-.16,.55);lookTouch={x:t.clientX,y:t.clientY,id:t.identifier};},{passive:true});
  renderer.domElement.addEventListener('touchend',()=>{lookTouch=null;},{passive:true});
- document.querySelectorAll('.touch-actions button').forEach(b=>{const a=b.dataset.action;b.addEventListener('touchstart',e=>{e.preventDefault();if(a==='attack')attack();if(a==='interact')interact();if(a==='run')keys.ShiftLeft=true;},{passive:false});b.addEventListener('touchend',()=>{if(a==='run')keys.ShiftLeft=false;},{passive:true});});
+ document.querySelectorAll('.touch-actions button').forEach(b=>{const a=b.dataset.action;b.addEventListener('touchstart',e=>{e.preventDefault();if(a==='attack')attack();if(a==='interact')interact();if(a==='drop')dropItem();if(a==='run')keys.ShiftLeft=true;},{passive:false});b.addEventListener('touchend',()=>{if(a==='run')keys.ShiftLeft=false;},{passive:true});});
 }
 
 const mini=$('minimap'),mctx=mini.getContext('2d');
@@ -242,7 +249,7 @@ function updatePlayer(dt){
  camera.position.lerp(target,1-Math.pow(.0008,dt));const look=new THREE.Vector3(player.position.x,player.position.y+1.2,player.position.z);camera.lookAt(look);
 }
 function updateWorld(dt){
- state.minutes+=dt*3.4;if(state.minutes>=1440){state.minutes-=1440;state.day++;toast(`DAY ${String(state.day).padStart(2,'0')} · THE FOREST IS CHANGING`);}
+ state.chopCooldown=Math.max(0,state.chopCooldown-dt);state.minutes+=dt*3.4;if(state.minutes>=1440){state.minutes-=1440;state.day++;toast(`DAY ${String(state.day).padStart(2,'0')} · THE FOREST IS CHANGING`);}
  const cycle=(state.minutes/1440)*Math.PI*2, daylight=clamp(.18+.82*(Math.sin(cycle-Math.PI/2)+1)/2,.12,1);
  sun.intensity=1.05+daylight*2.15;hemi.intensity=.75+daylight*1.4;fill.intensity=.3+daylight*.5;
  const skyDay=new THREE.Color(0x82958a),skyNight=new THREE.Color(0x263a3d),skyDusk=new THREE.Color(0xc18461);
@@ -253,7 +260,7 @@ function updateWorld(dt){
  if(state.toastTimer>0){state.toastTimer-=dt;if(state.toastTimer<=0)$('toast').classList.remove('show');}
  setObjectiveProgress();
 }
-function getPrompt(){const p=closestProp();if(p){const r=resourceSpecs[p.userData.type];return `<kbd>E</kbd> PICK UP ${r.name.toUpperCase()}`;}if(Math.hypot(player.position.x+47,player.position.z+63)<22)return '<kbd>E</kbd> DRINK FROM THE LAKE';if(Math.hypot(player.position.x+5,player.position.z-4)<3.5)return state.hasFire?'<kbd>E</kbd> REST BY THE FIRE':'<kbd>E</kbd> EXAMINE FIRE PIT';if(Math.hypot(player.position.x-towerX,player.position.z-towerZ)<6)return '<kbd>E</kbd> SEARCH THE LOOKOUT';return '';}
+function getPrompt(){const p=closestProp();if(p){const r=resourceSpecs[p.userData.type];return `<kbd>E</kbd> PICK UP ${r.name.toUpperCase()}`;}const tree=closestTree();if(tree)return `<kbd>E</kbd> CHOP PINE · ${tree.hp} HITS <span class="prompt-hint">Q DROP ITEM</span>`;if(Math.hypot(player.position.x+47,player.position.z+63)<22)return '<kbd>E</kbd> DRINK FROM THE LAKE';if(Math.hypot(player.position.x+5,player.position.z-4)<3.5)return state.hasFire?'<kbd>E</kbd> REST BY THE FIRE':'<kbd>E</kbd> EXAMINE FIRE PIT';if(Math.hypot(player.position.x-towerX,player.position.z-towerZ)<6)return '<kbd>E</kbd> SEARCH THE LOOKOUT';return '';}
 function loop(now){requestAnimationFrame(loop);const dt=Math.min((now-last)/1000,.05);last=now;clockTime+=dt;if(state.started&&state.alive&&!state.paused){updatePlayer(dt);updateEntities(dt);updateWorld(dt);const p=getPrompt();$('prompt').innerHTML=p;$('prompt').classList.toggle('visible',!!p);$('coordinates').textContent=`${Math.round(player.position.x)} · ${Math.round(player.position.z)}`;if(Math.floor(clockTime*3)!==Math.floor((clockTime-dt)*3)){updateHUD();if(!$('craft-panel').classList.contains('hidden'))renderRecipes();}if(Math.floor(clockTime*2)!==Math.floor((clockTime-dt)*2))drawMap();if(state.health<=0){state.alive=false;$('death-message').textContent=state.thirst<=0?'The thirst got you before the dark did.':'The wilderness is unforgiving. Your journey lasted '+Math.floor(state.minutes/60)+' hours.';$('game-over').classList.remove('hidden');document.exitPointerLock?.();}}
  renderer.render(scene,camera);}
 requestAnimationFrame(loop);
