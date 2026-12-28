@@ -196,7 +196,8 @@ $('resume-button').addEventListener('click',()=>{state.paused=false;$('pause-scr
 function pause(){if(!state.started||!state.alive)return;state.paused=true;$('pause-screen').classList.remove('hidden');}
 $('pause-button').addEventListener('click',pause);
 $('restart-button').addEventListener('click',()=>location.reload());$('try-again').addEventListener('click',()=>location.reload());
-$('map-button').addEventListener('click',()=>{$('minimap-wrap').classList.toggle('hidden');});
+$('map-button').addEventListener('click',()=>{const map=$('minimap-wrap');map.classList.toggle('hidden');$('map-button').setAttribute('aria-expanded',String(!map.classList.contains('hidden')));drawMap();});
+$('close-objective').addEventListener('click',()=>{$('objective').classList.add('hidden');});
 $('craft-button').addEventListener('click',()=>toggleCraft());$('close-craft').addEventListener('click',()=>toggleCraft(false));
 function toggleCraft(force){const panel=$('craft-panel');const open=force===undefined?panel.classList.contains('hidden'):force;panel.classList.toggle('hidden',!open);}
 
