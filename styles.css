@@ -1055,6 +1055,92 @@ kbd {
   100% { transform: scale(1); }
 }
 
+/* Contextual pickup prompt & feedback toast */
+.interact-prompt {
+  position: absolute;
+  top: calc(50% + 34px);
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 14px 0 10px;
+  border: 1px solid rgba(255, 207, 92, 0.5);
+  border-radius: 999px;
+  background: rgba(5, 16, 13, 0.64);
+  color: var(--cream);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  pointer-events: auto;
+  touch-action: manipulation;
+  transform: translateX(-50%);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  animation: interactIn 0.18s ease both;
+  transition: background-color 0.15s ease, transform 0.15s ease;
+}
+
+.interact-prompt kbd {
+  height: 20px;
+  min-width: 20px;
+  padding: 0 5px;
+  border-color: rgba(255, 207, 92, 0.5);
+  background: rgba(255, 207, 92, 0.16);
+  color: var(--accent-bright);
+  font-size: 9px;
+}
+
+.interact-prompt:active {
+  transform: translateX(-50%) scale(0.96);
+  background: rgba(255, 207, 92, 0.22);
+}
+
+@keyframes interactIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.pickup-toast {
+  position: absolute;
+  top: calc(50% + 78px);
+  left: 50%;
+  max-width: calc(100vw - 32px);
+  padding: 7px 13px;
+  border: 1px solid rgba(243, 239, 227, 0.16);
+  border-radius: 999px;
+  background: rgba(6, 20, 16, 0.68);
+  color: rgba(243, 239, 227, 0.95);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: 0.08em;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+
+.pickup-toast.is-visible {
+  animation: pickupToast 2.4s ease both;
+}
+
+@keyframes pickupToast {
+  0% { opacity: 0; transform: translate(-50%, 5px); }
+  10%, 78% { opacity: 1; transform: translate(-50%, 0); }
+  100% { opacity: 0; transform: translate(-50%, -4px); }
+}
+
 /* Distance readout */
 .hud__stat {
   position: absolute;
@@ -1454,7 +1540,8 @@ kbd {
 }
 
 .jump-btn,
-.punch-btn {
+.punch-btn,
+.interact-btn {
   position: absolute;
   display: flex;
   flex-direction: column;
@@ -1477,7 +1564,9 @@ kbd {
 
 .jump-btn {
   right: calc(22px + var(--safe-right));
-  bottom: calc(32px + var(--safe-bottom));
+  bottom: calc(24px + var(--safe-bottom));
+  width: 74px;
+  height: 74px;
 }
 
 .punch-btn {
@@ -1488,8 +1577,36 @@ kbd {
   border-color: rgba(255, 207, 92, 0.46);
 }
 
+.interact-btn {
+  right: calc(18px + var(--safe-right));
+  bottom: calc(104px + var(--safe-bottom));
+  width: 58px;
+  height: 58px;
+  border-color: rgba(243, 239, 227, 0.34);
+  color: rgba(243, 239, 227, 0.88);
+  opacity: 0.72;
+}
+
+.interact-btn.is-ready {
+  opacity: 1;
+  border-color: rgba(255, 207, 92, 0.86);
+  background: rgba(255, 207, 92, 0.26);
+  color: var(--accent-bright);
+  animation: interactPulse 1.6s ease-in-out infinite;
+}
+
+.interact-btn.is-pressed {
+  opacity: 1;
+}
+
+@keyframes interactPulse {
+  0%, 100% { box-shadow: 0 0 0 3px rgba(255, 207, 92, 0.12), 0 14px 34px rgba(0, 0, 0, 0.22); }
+  50% { box-shadow: 0 0 0 8px rgba(255, 207, 92, 0.03), 0 14px 34px rgba(0, 0, 0, 0.22); }
+}
+
 .jump-btn span,
-.punch-btn span {
+.punch-btn span,
+.interact-btn span {
   font-family: var(--font-mono);
   font-size: 8.5px;
   font-weight: 500;
@@ -1498,13 +1615,20 @@ kbd {
   text-transform: uppercase;
 }
 
-.punch-btn span {
+.punch-btn span,
+.interact-btn span {
   font-size: 7.5px;
   letter-spacing: 0.12em;
 }
 
+.interact-btn span {
+  font-size: 6.8px;
+  letter-spacing: 0.08em;
+}
+
 .jump-btn.is-pressed,
-.punch-btn.is-pressed {
+.punch-btn.is-pressed,
+.interact-btn.is-pressed {
   transform: scale(0.92);
   background: rgba(255, 207, 92, 0.94);
   color: var(--ink);
@@ -2561,6 +2685,13 @@ body.is-touch .inventory__close svg {
     height: 62px;
   }
 
+  .interact-btn {
+    right: calc(178px + var(--safe-right));
+    bottom: calc(64px + var(--safe-bottom));
+    width: 56px;
+    height: 56px;
+  }
+
   /* Landscape phones leave the bottom centre clear between the thumb
      controls, so the compact hotbar can stay docked along the bottom edge. */
   body.is-touch .hotbar {
@@ -2593,6 +2724,13 @@ body.is-touch .inventory__close svg {
 
   .punch-btn span {
     font-size: 6.5px;
+  }
+
+  .interact-btn {
+    right: calc(18px + var(--safe-right));
+    bottom: calc(104px + var(--safe-bottom));
+    width: 54px;
+    height: 54px;
   }
 
   .hotbar__slots {
