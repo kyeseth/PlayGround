@@ -3646,60 +3646,19 @@ function pushBandagesPickup(out, pickup) {
 function pushAxePickup(out, pickup) {
   const s = pickup.scale || 1;
   const rig = pickupWorldRig(pickup);
-  const origin = [0, 0, 0];
-  const C = BODY_COLORS;
-  const handleFrame = rigAxes(0.02, 0.14, 0.03);
-  pushItemBox(out, rig, origin, handleFrame, 0, 0.055 * s, 0, 0.058 * s, 0.05 * s, 0.7 * s, C.wood);
-  pushItemBox(out, rig, origin, handleFrame, 0.019 * s, 0.066 * s, -0.02 * s, 0.018 * s, 0.026 * s, 0.56 * s, C.woodLight);
-  pushItemBox(out, rig, origin, handleFrame, 0, 0.06 * s, -0.31 * s, 0.066 * s, 0.058 * s, 0.08 * s, C.ropeDark);
-  pushItemBox(out, rig, origin, handleFrame, 0, 0.06 * s, -0.27 * s, 0.062 * s, 0.056 * s, 0.024 * s, C.rope);
-  const headFrame = rigAxes(0.06, 0.14, 0.07);
-  pushItemBox(out, rig, origin, headFrame, -0.02 * s, 0.075 * s, 0.26 * s, 0.17 * s, 0.125 * s, 0.088 * s, C.stoneDark);
-  pushItemBox(out, rig, origin, headFrame, -0.125 * s, 0.078 * s, 0.265 * s, 0.13 * s, 0.155 * s, 0.07 * s, C.stone);
-  pushItemBox(out, rig, origin, headFrame, -0.205 * s, 0.08 * s, 0.27 * s, 0.072 * s, 0.175 * s, 0.05 * s, C.stoneLight);
-  pushItemBox(out, rig, origin, headFrame, -0.25 * s, 0.08 * s, 0.272 * s, 0.026 * s, 0.16 * s, 0.03 * s, C.edge, 0.06);
-  pushItemBox(out, rig, origin, headFrame, 0.072 * s, 0.072 * s, 0.255 * s, 0.062 * s, 0.09 * s, 0.072 * s, C.stoneLight);
-  pushItemBox(out, rig, origin, handleFrame, 0, 0.065 * s, 0.25 * s, 0.072 * s, 0.065 * s, 0.038 * s, C.rope);
-  pushItemBox(out, rig, origin, handleFrame, 0, 0.065 * s, 0.29 * s, 0.072 * s, 0.065 * s, 0.038 * s, C.ropeDark);
+  pushAxeShape(out, rig, pickupLayOrigin(-0.165, s), PICKUP_LAY_FRAME, s);
 }
 
 function pushPickaxePickup(out, pickup) {
   const s = pickup.scale || 1;
   const rig = pickupWorldRig(pickup);
-  const origin = [0, 0, 0];
-  const C = BODY_COLORS;
-  const handleFrame = rigAxes(0.02, 0.16, 0.03);
-  pushItemBox(out, rig, origin, handleFrame, 0, 0.055 * s, 0, 0.058 * s, 0.05 * s, 0.72 * s, C.wood);
-  pushItemBox(out, rig, origin, handleFrame, 0.019 * s, 0.066 * s, -0.01 * s, 0.018 * s, 0.026 * s, 0.58 * s, C.woodLight);
-  pushItemBox(out, rig, origin, handleFrame, 0, 0.06 * s, -0.32 * s, 0.066 * s, 0.058 * s, 0.08 * s, C.ropeDark);
-  const headFrame = rigAxes(0.05, 0.16, 0.05);
-  pushItemBox(out, rig, origin, headFrame, 0, 0.078 * s, 0.27 * s, 0.12 * s, 0.115 * s, 0.084 * s, C.stoneDark);
-  for (const side of [-1, 1]) {
-    pushItemBox(out, rig, origin, headFrame, side * 0.095 * s, 0.076 * s, 0.268 * s, 0.115 * s, 0.1 * s, 0.072 * s, C.stone);
-    pushItemBox(out, rig, origin, headFrame, side * 0.165 * s, 0.07 * s, 0.264 * s, 0.09 * s, 0.088 * s, 0.058 * s, C.stoneLight);
-    pushItemBox(out, rig, origin, headFrame, side * 0.225 * s, 0.058 * s, 0.262 * s, 0.064 * s, 0.072 * s, 0.046 * s, C.stone);
-    pushItemBox(out, rig, origin, headFrame, side * 0.275 * s, 0.04 * s, 0.26 * s, 0.036 * s, 0.058 * s, 0.032 * s, C.edge, 0.06);
-  }
-  pushItemBox(out, rig, origin, handleFrame, 0, 0.065 * s, 0.245 * s, 0.074 * s, 0.068 * s, 0.038 * s, C.rope);
-  pushItemBox(out, rig, origin, handleFrame, 0, 0.065 * s, 0.29 * s, 0.074 * s, 0.068 * s, 0.038 * s, C.ropeDark);
+  pushPickaxeShape(out, rig, pickupLayOrigin(-0.14, s), PICKUP_LAY_FRAME, s);
 }
 
 function pushKnifePickup(out, pickup) {
   const s = pickup.scale || 1;
   const rig = pickupWorldRig(pickup);
-  const origin = [0, 0, 0];
-  const C = BODY_COLORS;
-  const frame = rigAxes(0.01, 0.18, 0.03);
-  pushItemBox(out, rig, origin, frame, 0, 0.046 * s, -0.06 * s, 0.052 * s, 0.046 * s, 0.2 * s, C.ropeDark);
-  pushItemBox(out, rig, origin, frame, 0, 0.048 * s, -0.17 * s, 0.058 * s, 0.054 * s, 0.046 * s, C.woodDark);
-  for (const wrapZ of [-0.13, -0.085, -0.04]) {
-    pushItemBox(out, rig, origin, frame, 0, 0.05 * s, wrapZ * s, 0.058 * s, 0.054 * s, 0.022 * s, C.rope);
-  }
-  pushItemBox(out, rig, origin, frame, 0, 0.05 * s, 0.068 * s, 0.13 * s, 0.048 * s, 0.032 * s, C.woodDark);
-  pushItemBox(out, rig, origin, frame, 0, 0.05 * s, 0.16 * s, 0.078 * s, 0.036 * s, 0.16 * s, C.stone);
-  pushItemBox(out, rig, origin, frame, 0, 0.052 * s, 0.24 * s, 0.062 * s, 0.032 * s, 0.09 * s, C.stoneLight);
-  pushItemBox(out, rig, origin, frame, -0.004 * s, 0.05 * s, 0.3 * s, 0.036 * s, 0.026 * s, 0.065 * s, C.edge, 0.06);
-  pushItemBox(out, rig, origin, frame, 0.032 * s, 0.055 * s, 0.19 * s, 0.012 * s, 0.016 * s, 0.2 * s, C.edge, 0.03);
+  pushKnifeShape(out, rig, pickupLayOrigin(-0.13, s), PICKUP_LAY_FRAME, s);
 }
 
 function pushBowPickup(out, pickup) {
@@ -5140,6 +5099,10 @@ const BODY_COLORS = {
   stone: [0.40, 0.45, 0.43],
   stoneDark: [0.25, 0.30, 0.29],
   stoneLight: [0.62, 0.67, 0.64],
+  steel: [0.55, 0.60, 0.63],
+  steelDark: [0.30, 0.34, 0.37],
+  steelLight: [0.74, 0.79, 0.82],
+  steelBright: [0.88, 0.92, 0.94],
   edge: [0.84, 0.87, 0.82],
   rope: [0.72, 0.55, 0.30],
   ropeDark: [0.42, 0.29, 0.15],
@@ -5398,6 +5361,375 @@ function pushItemBox(out, rig, origin, frame, lx, ly, lz, sx, sy, sz, color, emi
   pushRigPart(out, rig, p[0], p[1], p[2], frame.ax, frame.ay, frame.az, sx, sy, sz, color, emissive);
 }
 
+// A beam between two points in item-local space. Keeping the width axis tied
+// to the item's own up axis lets curved shafts and blades stay consistently
+// oriented whether they are held in view or laid out as a world pickup.
+function pushItemBeam(out, rig, origin, frame, a, b, width, depth, color, emissive = 0) {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const dz = b[2] - a[2];
+  const len = Math.hypot(dx, dy, dz) || 1e-5;
+  const ayL = [dx / len, dy / len, dz / len];
+  // Local up (Y) projected onto the plane perpendicular to the beam; falls
+  // back to local right (X) for vertical beams.
+  let axL = [
+    -ayL[0] * ayL[1],
+    1 - ayL[1] * ayL[1],
+    -ayL[1] * ayL[2],
+  ];
+  const axLen = Math.hypot(axL[0], axL[1], axL[2]);
+  if (axLen < 1e-4) {
+    axL = [1, 0, 0];
+  } else {
+    axL = [axL[0] / axLen, axL[1] / axLen, axL[2] / axLen];
+  }
+  const azL = [
+    axL[1] * ayL[2] - axL[2] * ayL[1],
+    axL[2] * ayL[0] - axL[0] * ayL[2],
+    axL[0] * ayL[1] - axL[1] * ayL[0],
+  ];
+  const toBody = (v) => [
+    frame.ax[0] * v[0] + frame.ay[0] * v[1] + frame.az[0] * v[2],
+    frame.ax[1] * v[0] + frame.ay[1] * v[1] + frame.az[1] * v[2],
+    frame.ax[2] * v[0] + frame.ay[2] * v[1] + frame.az[2] * v[2],
+  ];
+  const bx = toBody(axL);
+  const by = toBody(ayL);
+  const bz = toBody(azL);
+  const center = rigFramePoint(
+    origin, frame,
+    (a[0] + b[0]) * 0.5,
+    (a[1] + b[1]) * 0.5,
+    (a[2] + b[2]) * 0.5,
+  );
+  pushRigPart(out, rig, center[0], center[1], center[2], bx, by, bz, width, len, depth, color, emissive);
+}
+
+// Samples a Y-ordered handle polyline (and its interpolated thickness) at y.
+function sampleHandleAt(points, widths, depths, y) {
+  let i = 0;
+  while (i < points.length - 2 && y > points[i + 1][1]) i++;
+  const p = points[i];
+  const q = points[i + 1];
+  const k = clamp((y - p[1]) / ((q[1] - p[1]) || 1e-5), 0, 1);
+  return {
+    x: p[0] + (q[0] - p[0]) * k,
+    z: p[2] + (q[2] - p[2]) * k,
+    w: widths[i] + (widths[i + 1] - widths[i]) * k,
+    d: depths[i] + (depths[i + 1] - depths[i]) * k,
+  };
+}
+
+// Builds a gently curved wooden shaft from overlapping rounded beams with a
+// grain highlight strip and optional cord wrapping.
+function pushCurvedHandle(out, rig, origin, frame, s, rawPoints, widths, depths, opts = {}) {
+  const C = BODY_COLORS;
+  const pts = rawPoints.map((p) => [p[0] * s, p[1] * s, p[2] * s]);
+  const n = pts.length - 1;
+  for (let i = 0; i < n; i++) {
+    const a = pts[i].slice();
+    const b = pts[i + 1].slice();
+    const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+    const len = Math.hypot(dx, dy, dz) || 1;
+    const ext = Math.min(len * 0.16, 0.012 * s);
+    a[0] -= (dx / len) * ext; a[1] -= (dy / len) * ext; a[2] -= (dz / len) * ext;
+    b[0] += (dx / len) * ext; b[1] += (dy / len) * ext; b[2] += (dz / len) * ext;
+    const w = (widths[i] + widths[i + 1]) * 0.5 * s;
+    const d = (depths[i] + depths[i + 1]) * 0.5 * s;
+    pushItemBeam(out, rig, origin, frame, a, b, w, d, C.wood);
+  }
+  // Sunlit grain line down one flank of the shaft.
+  const hx = (opts.highlightX ?? 0.012) * s;
+  const hz = (opts.highlightZ ?? 0.016) * s;
+  for (let i = 0; i < n; i++) {
+    const a = [pts[i][0] + hx, pts[i][1] + 0.004 * s, pts[i][2] + hz];
+    const b = [pts[i + 1][0] + hx, pts[i + 1][1] - 0.004 * s, pts[i + 1][2] + hz];
+    const w = (widths[i] + widths[i + 1]) * 0.1 * s;
+    pushItemBeam(out, rig, origin, frame, a, b, w, 0.012 * s, C.woodLight);
+  }
+  if (opts.wrap) {
+    const { from, to, step, colors } = opts.wrap;
+    let index = 0;
+    for (let y = from; y <= to + 1e-4; y += step, index++) {
+      const c = sampleHandleAt(rawPoints, widths, depths, y);
+      const half = step * 0.46;
+      const a = [c.x * s, (y - half) * s, c.z * s];
+      const b = [c.x * s, (y + half) * s, c.z * s];
+      pushItemBeam(
+        out, rig, origin, frame, a, b,
+        (c.w + 0.009) * s, (c.d + 0.008) * s,
+        colors[index % colors.length],
+      );
+    }
+  }
+}
+
+/* --------------------------- tool shapes --------------------------- */
+
+const PICKUP_LAY_FRAME = { ax: [1, 0, 0], ay: [0, 0, 1], az: [0, -1, 0] };
+
+function pickupLayOrigin(shiftZ, s) {
+  return [0, 0.042 * s, shiftZ * s];
+}
+
+// A bearded axe: curved haft, lashing wraps, raised socket, hammer poll and
+// a flared bit built from vertical slices that taper into a bright curved edge.
+function pushAxeShape(out, rig, origin, frame, s = 1) {
+  const C = BODY_COLORS;
+  const P = (x, y, z = 0) => [x * s, y * s, z * s];
+  const beam = (a, b, w, d, color, em = 0) =>
+    pushItemBeam(out, rig, origin, frame, a, b, w * s, d * s, color, em);
+
+  const rawHandle = [
+    [0.008, -0.170, 0.010],
+    [0.012, -0.135, 0.008],
+    [0.015, -0.075, 0.002],
+    [0.012, -0.010, -0.002],
+    [0.004, 0.060, -0.002],
+    [-0.007, 0.135, 0.002],
+    [-0.012, 0.210, 0.008],
+    [-0.008, 0.285, 0.011],
+    [0.002, 0.350, 0.010],
+    [0.006, 0.420, 0.006],
+    [0.006, 0.458, 0.004],
+  ];
+  const widths = [0.046, 0.050, 0.046, 0.048, 0.045, 0.041, 0.044, 0.049, 0.056, 0.054, 0.046];
+  const depths = [0.040, 0.042, 0.039, 0.041, 0.038, 0.035, 0.037, 0.042, 0.048, 0.046, 0.039];
+  pushCurvedHandle(out, rig, origin, frame, s, rawHandle, widths, depths, {
+    wrap: { from: -0.152, to: -0.018, step: 0.024, colors: [C.rope, C.ropeDark] },
+  });
+
+  // Rounded butt knob bound with a leather thong.
+  const butt = sampleHandleAt(rawHandle, widths, depths, rawHandle[0][1]);
+  beam(P(butt.x, -0.192, butt.z), P(butt.x, -0.158, butt.z), 0.060, 0.052, C.woodDark);
+  beam(P(butt.x, -0.186, butt.z), P(butt.x, -0.170, butt.z), 0.066, 0.058, C.ropeDark);
+
+  const headY = 0.392;
+  const hx = sampleHandleAt(rawHandle, widths, depths, headY).x;
+
+  // Socket hugging the shaft, with raised top and bottom bands.
+  beam(P(hx, headY - 0.056, 0), P(hx, headY + 0.056, 0), 0.094, 0.072, C.steelDark);
+  beam(P(hx, headY + 0.046, 0), P(hx, headY + 0.062, 0), 0.104, 0.080, C.steel);
+  beam(P(hx, headY - 0.062, 0), P(hx, headY - 0.046, 0), 0.100, 0.078, C.steelDark);
+  beam(P(hx, headY - 0.032, 0.004), P(hx, headY + 0.032, 0.004), 0.058, 0.072, C.steel);
+
+  // Poll on the back of the head.
+  beam(P(hx + 0.040, headY, 0), P(hx + 0.078, headY, 0), 0.086, 0.058, C.steelDark);
+  beam(P(hx + 0.074, headY, 0), P(hx + 0.098, headY, 0), 0.074, 0.052, C.steel);
+  beam(P(hx + 0.096, headY, 0), P(hx + 0.108, headY, 0), 0.060, 0.042, C.steelLight);
+
+  // Bit: overlapping vertical slices swell the top and drop the beard, each
+  // slice thinning toward the cutting edge.
+  const slices = 18;
+  const edgeX = hx - 0.270;
+  for (let i = 0; i < slices; i++) {
+    const t0 = i / slices;
+    const t1 = (i + 1) / slices;
+    const tc = (t0 + t1) * 0.5;
+    const xa = hx - 0.034 - (hx - 0.034 - edgeX) * t0;
+    const xb = hx - 0.034 - (hx - 0.034 - edgeX) * t1;
+    const xc = (xa + xb) * 0.5;
+    const top = headY + 0.056 + 0.075 * Math.pow(tc, 1.55);
+    const bottom = headY - 0.056 - 0.098 * Math.pow(tc, 0.9);
+    const thick = 0.066 - 0.052 * Math.pow(tc, 0.75);
+    const color = tc < 0.14 ? C.steelDark
+      : tc < 0.60 ? C.steel
+      : tc < 0.88 ? C.steelLight : C.steelBright;
+    beam(P(xc, bottom, 0), P(xc, top, 0), Math.abs(xb - xa) + 0.020, thick, color);
+  }
+  const topEdge = headY + 0.056 + 0.075;
+  const bottomEdge = headY - 0.056 - 0.098;
+  beam(
+    P(edgeX - 0.004, bottomEdge - 0.003, 0),
+    P(edgeX - 0.004, topEdge + 0.003, 0),
+    0.022, 0.011, C.edge, 0.08,
+  );
+
+  // Cord lashings pinning the head to the haft.
+  for (const [y, color] of [[0.314, C.rope], [0.290, C.ropeDark]]) {
+    const c = sampleHandleAt(rawHandle, widths, depths, y);
+    beam(P(c.x, y - 0.011, c.z), P(c.x, y + 0.011, c.z), c.w + 0.010, c.d + 0.009, color);
+  }
+}
+
+// A pickaxe with a curved haft, double collar and twin tapering spikes that
+// arc downward to bright points, each finished with a raised forged ridge.
+function pushPickaxeShape(out, rig, origin, frame, s = 1) {
+  const C = BODY_COLORS;
+  const P = (x, y, z = 0) => [x * s, y * s, z * s];
+  const beam = (a, b, w, d, color, em = 0) =>
+    pushItemBeam(out, rig, origin, frame, a, b, w * s, d * s, color, em);
+
+  const rawHandle = [
+    [0.006, -0.170, 0.010],
+    [0.011, -0.130, 0.006],
+    [0.014, -0.070, 0.001],
+    [0.011, -0.005, -0.002],
+    [0.004, 0.065, -0.002],
+    [-0.005, 0.140, 0.001],
+    [-0.009, 0.215, 0.006],
+    [-0.006, 0.290, 0.009],
+    [0.002, 0.355, 0.009],
+    [0.006, 0.420, 0.005],
+    [0.006, 0.448, 0.004],
+  ];
+  const widths = [0.046, 0.050, 0.047, 0.049, 0.046, 0.043, 0.045, 0.050, 0.056, 0.054, 0.046];
+  const depths = [0.040, 0.042, 0.040, 0.042, 0.039, 0.036, 0.038, 0.043, 0.048, 0.046, 0.040];
+  pushCurvedHandle(out, rig, origin, frame, s, rawHandle, widths, depths, {
+    wrap: { from: -0.152, to: -0.018, step: 0.024, colors: [C.rope, C.ropeDark] },
+  });
+
+  const butt = sampleHandleAt(rawHandle, widths, depths, rawHandle[0][1]);
+  beam(P(butt.x, -0.192, butt.z), P(butt.x, -0.158, butt.z), 0.060, 0.052, C.woodDark);
+  beam(P(butt.x, -0.186, butt.z), P(butt.x, -0.170, butt.z), 0.066, 0.058, C.ropeDark);
+
+  const headY = 0.398;
+  const hx = sampleHandleAt(rawHandle, widths, depths, headY).x;
+
+  beam(P(hx, headY - 0.060, 0), P(hx, headY + 0.060, 0), 0.100, 0.074, C.steelDark);
+  beam(P(hx, headY + 0.048, 0), P(hx, headY + 0.064, 0), 0.110, 0.082, C.steel);
+  beam(P(hx, headY - 0.066, 0), P(hx, headY - 0.050, 0), 0.106, 0.080, C.steelDark);
+  beam(P(hx, headY - 0.030, 0.004), P(hx, headY + 0.030, 0.004), 0.060, 0.078, C.steel);
+  beam(P(hx, headY + 0.066, 0), P(hx, headY + 0.076, 0), 0.084, 0.064, C.steelLight);
+
+  for (const side of [-1, 1]) {
+    const segs = 12;
+    let prev = null;
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs;
+      const p = P(
+        hx + side * (0.034 + 0.285 * t),
+        headY - 0.016 * t - 0.112 * Math.pow(t, 2.2),
+        0.002 * Math.sin(Math.PI * t),
+      );
+      if (prev) {
+        const tc = (i - 0.5) / segs;
+        const h = 0.098 - 0.086 * Math.pow(tc, 1.15);
+        const d = 0.068 - 0.054 * Math.pow(tc, 0.75);
+        const color = tc > 0.9 ? C.edge : tc > 0.62 ? C.steelLight : tc > 0.22 ? C.steel : C.steelDark;
+        const em = tc > 0.9 ? 0.07 : 0;
+        const a = prev.slice();
+        const b = p.slice();
+        const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+        const len = Math.hypot(dx, dy, dz) || 1;
+        const ext = Math.min(len * 0.28, 0.012 * s);
+        a[0] -= (dx / len) * ext; a[1] -= (dy / len) * ext; a[2] -= (dz / len) * ext;
+        b[0] += (dx / len) * ext; b[1] += (dy / len) * ext; b[2] += (dz / len) * ext;
+        pushItemBeam(out, rig, origin, frame, a, b, h * s, d * s, color, em);
+        // Raised central ridge along the outer face of the spike.
+        const ridgeA = [a[0], a[1], prev[2] + d * 0.46 * s];
+        const ridgeB = [b[0], b[1], p[2] + d * 0.46 * s];
+        pushItemBeam(out, rig, origin, frame, ridgeA, ridgeB, h * 0.26 * s, 0.014 * s, C.steelLight, tc > 0.75 ? 0.03 : 0);
+      }
+      prev = p;
+    }
+  }
+
+  for (const [y, color] of [[0.318, C.rope], [0.294, C.ropeDark]]) {
+    const c = sampleHandleAt(rawHandle, widths, depths, y);
+    beam(P(c.x, y - 0.011, c.z), P(c.x, y + 0.011, c.z), c.w + 0.010, c.d + 0.009, color);
+  }
+}
+
+// A drop-point knife: wrapped curved grip, steel butt cap, bevelled crossguard
+// and a crescent blade with a bright cutting edge, spine strip and fuller.
+function pushKnifeShape(out, rig, origin, frame, s = 1) {
+  const C = BODY_COLORS;
+  const P = (x, y, z = 0) => [x * s, y * s, z * s];
+  const beam = (a, b, w, d, color, em = 0) =>
+    pushItemBeam(out, rig, origin, frame, a, b, w * s, d * s, color, em);
+
+  const rawHandle = [
+    [-0.002, -0.098, 0.000],
+    [0.004, -0.064, 0.000],
+    [0.010, -0.026, 0.000],
+    [0.010, 0.014, 0.000],
+    [0.004, 0.050, 0.000],
+    [0.000, 0.084, 0.000],
+    [0.000, 0.102, 0.000],
+  ];
+  const widths = [0.040, 0.044, 0.047, 0.049, 0.045, 0.040, 0.036];
+  const depths = [0.034, 0.037, 0.040, 0.042, 0.039, 0.035, 0.032];
+  pushCurvedHandle(out, rig, origin, frame, s, rawHandle, widths, depths, {
+    highlightX: 0.011,
+    highlightZ: 0.014,
+    wrap: { from: -0.078, to: 0.068, step: 0.021, colors: [C.rope, C.ropeDark] },
+  });
+
+  // Steel butt cap and thong loop.
+  const butt = sampleHandleAt(rawHandle, widths, depths, rawHandle[0][1]);
+  beam(P(butt.x, -0.126, butt.z), P(butt.x, -0.100, butt.z), 0.048, 0.040, C.woodDark);
+  beam(P(butt.x, -0.138, butt.z), P(butt.x, -0.122, butt.z), 0.052, 0.044, C.steelDark);
+  beam(P(butt.x, -0.147, butt.z), P(butt.x, -0.132, butt.z), 0.028, 0.028, C.ropeDark);
+
+  // Crossguard with a light upper bevel and rounded quillon tips.
+  beam(P(-0.064, 0.108, 0), P(0.064, 0.108, 0), 0.024, 0.050, C.steelDark);
+  beam(P(-0.060, 0.119, 0), P(0.060, 0.119, 0), 0.008, 0.052, C.steelLight, 0.02);
+  for (const side of [-1, 1]) {
+    beam(P(side * 0.062, 0.092, 0), P(side * 0.062, 0.126, 0), 0.028, 0.052, C.steel);
+  }
+  // Ricasso joining guard and blade.
+  beam(P(0, 0.110, 0), P(0, 0.146, 0), 0.074, 0.032, C.steelDark);
+
+  // Blade profile: belly swells toward the middle and sweeps up to the point.
+  const segs = 12;
+  const profile = (t) => {
+    const y = 0.126 + 0.278 * t;
+    const taper = 1 - Math.pow(t, 2.7);
+    const width = (0.078 + 0.022 * Math.sin(Math.PI * Math.pow(t, 0.72))) * taper;
+    const cx = -0.002 - 0.016 * Math.pow(t, 2.5) + 0.005 * Math.sin(Math.PI * t);
+    return {
+      y,
+      cx,
+      width,
+      spine: cx + width * 0.5,
+      edge: cx - width * 0.5,
+      depth: 0.028 - 0.014 * Math.pow(t, 1.15),
+    };
+  };
+  for (let i = 0; i < segs; i++) {
+    const t0 = i / segs;
+    const t1 = (i + 1) / segs;
+    const tc = (t0 + t1) * 0.5;
+    const p0 = profile(t0);
+    const p1 = profile(t1);
+    const pc = profile(tc);
+    const color = tc < 0.5 ? C.steel : tc < 0.86 ? C.steelLight : C.steelBright;
+    const em = tc > 0.86 ? 0.025 : 0;
+    const a = P(p0.cx, p0.y - 0.006, 0);
+    const b = P(p1.cx, p1.y + 0.006, 0);
+    pushItemBeam(out, rig, origin, frame, a, b, pc.width * s, pc.depth * s, color, em);
+  }
+  // Bright cutting edge and spine strip follow the blade's curves.
+  for (let i = 0; i < segs; i++) {
+    const t0 = i / segs;
+    const t1 = (i + 1) / segs;
+    const tc = (t0 + t1) * 0.5;
+    const p0 = profile(t0);
+    const p1 = profile(t1);
+    const pc = profile(tc);
+    const edgeA = P(p0.edge + 0.004, p0.y, 0);
+    const edgeB = P(p1.edge + 0.004, p1.y + (i === segs - 1 ? 0.006 : 0), 0);
+    pushItemBeam(out, rig, origin, frame, edgeA, edgeB, 0.014 * s, (pc.depth + 0.004) * s, C.edge, 0.06);
+    const spineA = P(p0.spine - 0.006, p0.y, 0);
+    const spineB = P(p1.spine - 0.006, p1.y, 0);
+    pushItemBeam(out, rig, origin, frame, spineA, spineB, 0.014 * s, (pc.depth + 0.003) * s, C.steelLight, 0.02);
+  }
+  // Fullered centre line on the blade flat.
+  for (let i = 0; i < 3; i++) {
+    const t0 = 0.20 + i * 0.14;
+    const t1 = t0 + 0.14;
+    const p0 = profile(t0);
+    const p1 = profile(t1);
+    const tc = (t0 + t1) * 0.5;
+    pushItemBeam(
+      out, rig, origin, frame,
+      P(p0.cx, p0.y, 0), P(p1.cx, p1.y, 0),
+      0.009 * s, (profile(tc).depth + 0.003) * s, C.steelDark,
+    );
+  }
+}
+
 // Analytic two-bone IK in the forward/up plane. The knee always leads forward.
 function solveLegIK(hip, forwardOffset, lift, side) {
   const targetY = ANKLE_HEIGHT + lift;
@@ -5439,44 +5771,13 @@ function pushHeldItem(out, rig, itemId, grip, fore, time, swing = null) {
   const ext = swing ? swing.extension : 0;
   const origin = [grip[0] - 0.008, grip[1] - 0.006, grip[2] - 0.014];
 
-  const pushHandle = (frame, topY, gripBaseColor) => {
-    pushItemBox(out, rig, origin, frame, 0, topY - 0.135, 0, 0.038, (topY + 0.135), 0.036, C.wood);
-    pushItemBox(out, rig, origin, frame, 0.018, topY - 0.14, 0.004, 0.008, topY + 0.09, 0.03, C.woodLight);
-    pushItemBox(out, rig, origin, frame, 0, -0.135, 0, 0.046, 0.034, 0.044, C.woodDark);
-    pushItemBox(out, rig, origin, frame, 0, 0.025, 0.002, 0.05, 0.16, 0.046, gripBaseColor);
-    for (const wrapY of [-0.02, 0.02, 0.06, 0.1]) {
-      pushItemBox(out, rig, origin, frame, 0, wrapY, 0.006, 0.052, 0.014, 0.05, C.rope);
-    }
-  };
-
   if (itemId === 'axe') {
     const frame = rigAxes(
       -0.34 + sway * 0.4 + wind * 0.78 - ext * 1.15,
       0.12 + sway * 0.2 + wind * 0.06 - ext * 0.16,
       0.38 + sway + wind * 0.16 - ext * 0.28,
     );
-    const topY = 0.47;
-    pushHandle(frame, topY, C.ropeDark);
-
-    // Lashings bind the stone head to the split handle.
-    pushItemBox(out, rig, origin, frame, 0, topY - 0.025, 0, 0.058, 0.02, 0.056, C.rope);
-    pushItemBox(out, rig, origin, frame, 0, topY - 0.055, 0, 0.058, 0.02, 0.056, C.rope);
-    pushItemBox(out, rig, origin, frame, 0, topY - 0.082, 0, 0.058, 0.018, 0.056, C.ropeDark);
-
-    // The head is kept close to upright in view space so the cutting edge reads clearly.
-    const headOrigin = rigFramePoint(origin, frame, 0, topY, 0);
-    const headFrame = rigAxes(
-      -0.34 + sway * 0.3 + wind * 0.6 - ext * 0.94,
-      0.12 + wind * 0.05 - ext * 0.12,
-      0.05 + sway * 0.3 + wind * 0.12 - ext * 0.2,
-    );
-    pushItemBox(out, rig, headOrigin, headFrame, 0, 0, 0, 0.072, 0.126, 0.064, C.stoneDark);
-    pushItemBox(out, rig, headOrigin, headFrame, -0.06, 0.008, 0.004, 0.08, 0.15, 0.054, C.stone);
-    pushItemBox(out, rig, headOrigin, headFrame, -0.108, 0.012, 0.008, 0.074, 0.178, 0.04, C.stone);
-    pushItemBox(out, rig, headOrigin, headFrame, -0.148, 0.006, 0.012, 0.05, 0.172, 0.028, C.stoneLight);
-    pushItemBox(out, rig, headOrigin, headFrame, -0.178, 0, 0.014, 0.024, 0.154, 0.02, C.edge, 0.06);
-    pushItemBox(out, rig, headOrigin, headFrame, 0.054, 0, 0, 0.052, 0.094, 0.058, C.stoneLight);
-    pushItemBox(out, rig, headOrigin, headFrame, 0.084, -0.004, 0, 0.02, 0.072, 0.05, C.stoneDark);
+    pushAxeShape(out, rig, origin, frame, 1);
     return;
   }
 
@@ -5486,27 +5787,7 @@ function pushHeldItem(out, rig, itemId, grip, fore, time, swing = null) {
       0.14 + sway * 0.2 + wind * 0.06 - ext * 0.14,
       0.34 + sway + wind * 0.16 - ext * 0.24,
     );
-    const topY = 0.465;
-    pushHandle(frame, topY, C.ropeDark);
-
-    pushItemBox(out, rig, origin, frame, 0, topY - 0.022, 0, 0.06, 0.02, 0.058, C.rope);
-    pushItemBox(out, rig, origin, frame, 0, topY - 0.052, 0, 0.06, 0.02, 0.058, C.rope);
-    pushItemBox(out, rig, origin, frame, 0, topY - 0.08, 0, 0.06, 0.018, 0.058, C.ropeDark);
-
-    const headOrigin = rigFramePoint(origin, frame, 0, topY, 0);
-    const headFrame = rigAxes(
-      -0.3 + sway * 0.3 + wind * 0.58 - ext * 0.88,
-      0.14 + wind * 0.05 - ext * 0.1,
-      0.02 + sway * 0.3 + wind * 0.12 - ext * 0.18,
-    );
-    pushItemBox(out, rig, headOrigin, headFrame, 0, 0.01, 0, 0.078, 0.108, 0.064, C.stoneDark);
-    for (const side of [-1, 1]) {
-      pushItemBox(out, rig, headOrigin, headFrame, side * 0.072, 0.018, 0.002, 0.088, 0.08, 0.054, C.stone);
-      pushItemBox(out, rig, headOrigin, headFrame, side * 0.132, 0.002, 0.004, 0.082, 0.068, 0.046, C.stone);
-      pushItemBox(out, rig, headOrigin, headFrame, side * 0.184, -0.028, 0.006, 0.072, 0.058, 0.038, C.stoneLight);
-      pushItemBox(out, rig, headOrigin, headFrame, side * 0.23, -0.07, 0.008, 0.056, 0.052, 0.03, C.stoneLight);
-      pushItemBox(out, rig, headOrigin, headFrame, side * 0.264, -0.118, 0.01, 0.032, 0.064, 0.022, C.edge, 0.06);
-    }
+    pushPickaxeShape(out, rig, origin, frame, 1);
     return;
   }
 
@@ -5516,17 +5797,7 @@ function pushHeldItem(out, rig, itemId, grip, fore, time, swing = null) {
       0.1 + sway * 0.2 + wind * 0.05 - ext * 0.24,
       0.6 + sway + wind * 0.22 - ext * 0.44,
     );
-    pushItemBox(out, rig, origin, frame, 0, 0, 0, 0.042, 0.15, 0.04, C.ropeDark);
-    pushItemBox(out, rig, origin, frame, 0, -0.074, 0, 0.046, 0.024, 0.044, C.woodDark);
-    for (const wrapY of [-0.035, 0.004, 0.043]) {
-      pushItemBox(out, rig, origin, frame, 0, wrapY, 0.006, 0.046, 0.014, 0.044, C.rope);
-    }
-    pushItemBox(out, rig, origin, frame, 0, 0.082, 0, 0.096, 0.018, 0.054, C.stoneDark);
-    pushItemBox(out, rig, origin, frame, 0, 0.158, 0.002, 0.064, 0.132, 0.024, C.stone);
-    pushItemBox(out, rig, origin, frame, 0, 0.224, 0.004, 0.056, 0.09, 0.022, C.stoneLight);
-    pushItemBox(out, rig, origin, frame, -0.003, 0.274, 0.006, 0.04, 0.068, 0.019, C.stoneLight);
-    pushItemBox(out, rig, origin, frame, -0.006, 0.316, 0.008, 0.022, 0.05, 0.016, C.edge, 0.06);
-    pushItemBox(out, rig, origin, frame, 0.027, 0.2, 0.012, 0.007, 0.19, 0.01, C.edge, 0.03);
+    pushKnifeShape(out, rig, origin, frame, 1);
     return;
   }
 
