@@ -14,6 +14,14 @@ const hudDistance = byId('hud-distance');
 const hudHint = byId('hud-hint');
 const hudTime = byId('hud-time');
 const hudPhase = byId('hud-phase');
+const healthVital = byId('health-vital');
+const healthBar = byId('health-bar');
+const healthFill = byId('health-fill');
+const healthValue = byId('health-value');
+const staminaVital = byId('stamina-vital');
+const staminaBar = byId('stamina-bar');
+const staminaFill = byId('stamina-fill');
+const staminaValue = byId('stamina-value');
 const compassWindow = byId('compass-window');
 const compassTrack = byId('compass-track');
 const startScreen = byId('start-screen');
@@ -69,6 +77,7 @@ const ITEM_DEFS = {
   axe: {
     id: 'axe',
     name: 'Axe',
+    maxStack: 1,
     detail: 'Chipped stone lashed to a sturdy ash handle.',
     icon: `<svg class="item-icon" viewBox="0 0 24 24" aria-hidden="true">
       <path d="M5 20.4 15.8 5.8"/>
@@ -80,6 +89,7 @@ const ITEM_DEFS = {
   pickaxe: {
     id: 'pickaxe',
     name: 'Pickaxe',
+    maxStack: 1,
     detail: 'A twin-pointed stone pick for cracking open the ground.',
     icon: `<svg class="item-icon" viewBox="0 0 24 24" aria-hidden="true">
       <path d="M5 20.4 13.9 6.4"/>
@@ -90,6 +100,7 @@ const ITEM_DEFS = {
   knife: {
     id: 'knife',
     name: 'Knife',
+    maxStack: 1,
     detail: 'A small flint blade wrapped in leather cord.',
     icon: `<svg class="item-icon" viewBox="0 0 24 24" aria-hidden="true">
       <path d="M4.6 19.5 9 15.1"/>
@@ -101,7 +112,8 @@ const ITEM_DEFS = {
   sticks: {
     id: 'sticks',
     name: 'Sticks',
-    detail: 'A little bundle of dry twigs gathered from the forest floor.',
+    maxStack: 100,
+    detail: 'A little bundle of dry twigs gathered from the forest floor. Stacks up to 100.',
     icon: `<svg class="item-icon" viewBox="0 0 24 24" aria-hidden="true">
       <path d="M4.2 18.2 18.8 7.4"/>
       <path d="M5.6 7.8 19.2 17.6"/>
@@ -115,7 +127,8 @@ const ITEM_DEFS = {
   stone: {
     id: 'stone',
     name: 'Stone',
-    detail: 'A smooth grey field stone, cool and heavy in the palm.',
+    maxStack: 100,
+    detail: 'A smooth grey field stone, cool and heavy in the palm. Stacks up to 100.',
     icon: `<svg class="item-icon" viewBox="0 0 24 24" aria-hidden="true">
       <path d="M4.6 15.2c-.4-2.4.6-5.1 2.9-6.6 1.8-1.2 4.2-1.8 6.4-1.2 2.5.7 4.4 2.9 5.1 5.3.5 1.8.3 3.7-.9 5-1.2 1.4-3.1 2-5 2H8.4c-1.7 0-3.3-1.1-3.8-2.7Z"/>
       <path d="M8.2 11.6c1.3-.9 2.9-1.4 4.4-1.3 1.4.1 2.7.6 3.7 1.6" opacity=".6"/>
@@ -175,19 +188,46 @@ function cancelStrike() {
   if (crosshair) crosshair.classList.remove('is-striking');
 }
 
+// Inventory slots hold either null or a stack object: { id, count }.
+// Tools stack to one; sticks and stones stack to 100.
+function stackMax(itemId) {
+  const item = ITEM_DEFS[itemId];
+  return item && item.maxStack ? item.maxStack : 1;
+}
+
+function makeStack(itemId, count = 1) {
+  return { id: itemId, count };
+}
+
+function stackDisplayName(item, count) {
+  return item && item.maxStack > 1 && count > 1 ? `${item.name} ×${count}` : (item ? item.name : 'Empty');
+}
+
 function getSelectedItem() {
-  const id = hotbarItems[selectedSlot];
-  return id ? ITEM_DEFS[id] : null;
+  const stack = hotbarItems[selectedSlot];
+  return stack ? ITEM_DEFS[stack.id] : null;
+}
+
+function getSelectedStack() {
+  return hotbarItems[selectedSlot];
+}
+
+function renderCountBadge(className, stack, item, showSingle = false) {
+  if (!stack || !item || (item.maxStack || 1) <= 1) return '';
+  if (!showSingle && stack.count <= 1) return '';
+  return `<span class="${className}" aria-hidden="true">${stack.count}</span>`;
 }
 
 function renderHotbar() {
-  hotbarSlotsEl.innerHTML = hotbarItems.map((itemId, index) => {
-    const item = itemId ? ITEM_DEFS[itemId] : null;
+  hotbarSlotsEl.innerHTML = hotbarItems.map((stack, index) => {
+    const item = stack ? ITEM_DEFS[stack.id] : null;
     const name = item ? item.name : 'Empty';
+    const qty = stack && item && item.maxStack > 1 && stack.count > 1 ? ` ×${stack.count}` : '';
     const selected = index === selectedSlot;
-    return `<button class="hotbar__slot${selected ? ' is-selected' : ''}${item ? '' : ' is-empty'}" type="button" data-slot="${index}" aria-label="Slot ${index + 1}: ${name}" aria-pressed="${selected}" title="${name} (${index + 1})">
+    return `<button class="hotbar__slot${selected ? ' is-selected' : ''}${item ? '' : ' is-empty'}" type="button" data-slot="${index}" aria-label="Slot ${index + 1}: ${name}${qty}" aria-pressed="${selected}" title="${name}${qty} (${index + 1})">
       <span class="hotbar__key" aria-hidden="true">${index + 1}</span>
       ${item ? `<span class="hotbar__icon" aria-hidden="true">${item.icon}</span>` : ''}
+      ${renderCountBadge('hotbar__count', stack, item)}
     </button>`;
   }).join('');
 }
@@ -207,8 +247,9 @@ function selectSlot(index, animate = true) {
   if (changed) cancelStrike();
   selectedSlot = next;
   refreshHotbarSelectionUI();
+  const stack = getSelectedStack();
   const item = getSelectedItem();
-  hotbarLabel.textContent = item ? item.name : 'Empty slot';
+  hotbarLabel.textContent = item ? stackDisplayName(item, stack.count) : 'Empty slot';
   hotbarLabel.classList.toggle('is-empty', !item);
   if (animate && changed) {
     hotbarLabel.classList.remove('is-changing');
@@ -218,24 +259,55 @@ function selectSlot(index, animate = true) {
   if (state === 'inventory') syncInventoryUI();
 }
 
+// Number of occupied pack slots, used for the "x / 24" pack counter.
 function countPackedItems() {
-  return inventoryItems.reduce((count, itemId) => count + (itemId ? 1 : 0), 0);
+  return inventoryItems.reduce((count, stack) => count + (stack ? 1 : 0), 0);
 }
 
-// Gather pickups stow into the first free pack slot; the hotbar is left alone.
-function addItemToInventory(itemId) {
-  const slot = inventoryItems.indexOf(null);
-  if (slot === -1) return false;
-  inventoryItems[slot] = itemId;
-  return true;
+// Total pieces of one item currently stored in the pack.
+function countItemInPack(itemId) {
+  return inventoryItems.reduce((total, stack) => (
+    stack && stack.id === itemId ? total + stack.count : total
+  ), 0);
+}
+
+// Gather pickups stow into the pack, topping up existing stacks of the same
+// item before opening a new slot. The hotbar is left alone.
+function addItemToInventory(itemId, amount = 1) {
+  const maxStack = stackMax(itemId);
+  let capacity = 0;
+  for (let i = 0; i < inventoryItems.length; i++) {
+    const stack = inventoryItems[i];
+    if (!stack) capacity += maxStack;
+    else if (stack.id === itemId && maxStack > 1) capacity += Math.max(0, maxStack - stack.count);
+  }
+  if (capacity < amount) return false;
+
+  let remaining = amount;
+  if (maxStack > 1) {
+    for (let i = 0; i < inventoryItems.length && remaining > 0; i++) {
+      const stack = inventoryItems[i];
+      if (!stack || stack.id !== itemId || stack.count >= maxStack) continue;
+      const moved = Math.min(maxStack - stack.count, remaining);
+      stack.count += moved;
+      remaining -= moved;
+    }
+  }
+  for (let i = 0; i < inventoryItems.length && remaining > 0; i++) {
+    if (inventoryItems[i]) continue;
+    const moved = Math.min(maxStack, remaining);
+    inventoryItems[i] = makeStack(itemId, moved);
+    remaining -= moved;
+  }
+  return remaining === 0;
 }
 
 function resetLoadout() {
   hotbarItems.fill(null);
   inventoryItems.fill(null);
-  hotbarItems[0] = 'axe';
-  hotbarItems[1] = 'pickaxe';
-  hotbarItems[2] = 'knife';
+  hotbarItems[0] = makeStack('axe');
+  hotbarItems[1] = makeStack('pickaxe');
+  hotbarItems[2] = makeStack('knife');
   selectedSlot = 0;
   renderHotbar();
   selectSlot(0, false);
@@ -277,6 +349,13 @@ const TOUCH_SENSITIVITY = 0.0046;
 const DRAG_SENSITIVITY = 0.0032;
 const JUMP_BUFFER_TIME = 0.14;
 const START_PITCH = -0.04;
+const MAX_HEALTH = 100;
+const MAX_STAMINA = 100;
+const STAMINA_SPRINT_DRAIN = 16;
+const STAMINA_JUMP_COST = 12;
+const STAMINA_REGEN_RATE = 22;
+const STAMINA_REGEN_DELAY = 0.65;
+const STAMINA_EXHAUSTED_RECOVER = 25;
 
 /* --------------------------------------------------------------------------
    Day & night cycle
@@ -2021,7 +2100,8 @@ function tryInteract() {
   if (index !== -1) activePickups.splice(index, 1);
   pickupInstancesDirty = true;
   const item = ITEM_DEFS[def.itemId];
-  showPickupToast(`${item.name} added to pack · ${countPackedItems()} / ${INVENTORY_SIZE}`);
+  const total = countItemInPack(def.itemId);
+  showPickupToast(`${item.name} added to pack · ×${total}`);
   setActiveInteractTarget(findNearbyPickup());
   return true;
 }
@@ -3275,7 +3355,8 @@ function buildBodyInstances(pose, tanHalfFov, aspect, now) {
   const armAspect = clamp(aspect, 0.8, 2.3);
   const time = reduceMotion ? 0 : now / 1000;
   const breath = reduceMotion ? 0 : Math.sin(time * 1.45) * 0.005;
-  const heldId = hotbarItems[selectedSlot];
+  const heldStack = hotbarItems[selectedSlot];
+  const heldId = heldStack ? heldStack.id : null;
   const holding = heldId !== null;
 
   // The pelvis dips at full stride by exactly enough to keep the stance leg
@@ -3708,6 +3789,10 @@ const player = {
   strideAmount: 0,
   airAmount: 0,
   fov: BASE_FOV,
+  health: MAX_HEALTH,
+  stamina: MAX_STAMINA,
+  staminaDelay: 0,
+  exhausted: false,
 };
 
 let walked = 0;
@@ -3716,6 +3801,11 @@ let currentCycle = getCycleState(0);
 let lastShownClock = '';
 let jumpBuffer = 0;
 let lastShownDistance = -1;
+let lastShownHealth = -1;
+let lastShownHealthPct = -1;
+let lastShownStamina = -1;
+let lastShownStaminaPct = -1;
+let lastStaminaState = '';
 
 const keys = new Set();
 const touchMove = { x: 0, y: 0 };
@@ -3834,6 +3924,33 @@ function updateHud(force = false) {
     hudTime.textContent = clock;
     hudPhase.textContent = phaseName(currentCycle.hours);
   }
+
+  // ---- Health & stamina bars ----
+  const healthShown = Math.round(player.health);
+  const healthPct = Math.round(clamp(player.health / MAX_HEALTH, 0, 1) * 1000) / 10;
+  if (force || healthShown !== lastShownHealth || healthPct !== lastShownHealthPct) {
+    lastShownHealth = healthShown;
+    lastShownHealthPct = healthPct;
+    healthValue.textContent = String(healthShown);
+    healthFill.style.width = `${healthPct.toFixed(1)}%`;
+    healthBar.setAttribute('aria-valuenow', String(healthShown));
+    healthVital.classList.toggle('is-low', healthShown <= MAX_HEALTH * 0.25);
+  }
+  const staminaShown = Math.round(player.stamina);
+  const staminaPct = Math.round(clamp(player.stamina / MAX_STAMINA, 0, 1) * 1000) / 10;
+  if (force || staminaShown !== lastShownStamina || staminaPct !== lastShownStaminaPct) {
+    lastShownStamina = staminaShown;
+    lastShownStaminaPct = staminaPct;
+    staminaValue.textContent = String(staminaShown);
+    staminaFill.style.width = `${staminaPct.toFixed(1)}%`;
+    staminaBar.setAttribute('aria-valuenow', String(staminaShown));
+  }
+  const staminaState = player.exhausted ? 'is-exhausted' : (staminaShown <= MAX_STAMINA * 0.25 ? 'is-low' : '');
+  if (force || staminaState !== lastStaminaState) {
+    lastStaminaState = staminaState;
+    staminaVital.classList.toggle('is-low', staminaState === 'is-low');
+    staminaVital.classList.toggle('is-exhausted', staminaState === 'is-exhausted');
+  }
   updateCompass(force);
 }
 
@@ -3902,7 +4019,9 @@ function blurActiveElement() {
 
 function syncInventoryUI() {
   const selected = getSelectedItem();
-  inventoryEquipped.textContent = selected ? selected.name : 'Empty';
+  const selectedStack = getSelectedStack();
+  const selectedName = stackDisplayName(selected, selectedStack ? selectedStack.count : 0);
+  inventoryEquipped.textContent = selected ? selectedName : 'Empty';
   inventoryEquipped.classList.toggle('is-empty', !selected);
   inventoryCount.textContent = `${countPackedItems()} / ${INVENTORY_SIZE}`;
   const hotbarButtons = inventoryHotbar.children;
@@ -3911,27 +4030,38 @@ function syncInventoryUI() {
     hotbarButtons[i].classList.toggle('is-selected', active);
     hotbarButtons[i].setAttribute('aria-pressed', active ? 'true' : 'false');
   }
+  const stackHint = selected && selected.maxStack > 1 && selectedStack.count > 1
+    ? ` (${selectedStack.count}/${selected.maxStack})`
+    : '';
   inventoryHint.textContent = selected
-    ? `Hotbar slot ${selectedSlot + 1} (${selected.name}): click a pack slot to swap or stow it.`
+    ? `Hotbar slot ${selectedSlot + 1} (${selected.name}${stackHint}): click a pack slot to swap, stack or stow it.`
     : `Hotbar slot ${selectedSlot + 1} is empty: choose a hotbar slot, then click a pack slot to equip it.`;
 }
 
 function renderInventory() {
-  inventoryGrid.innerHTML = inventoryItems.map((itemId, index) => {
-    const item = itemId ? ITEM_DEFS[itemId] : null;
+  inventoryGrid.innerHTML = inventoryItems.map((stack, index) => {
+    const item = stack ? ITEM_DEFS[stack.id] : null;
     const number = String(index + 1).padStart(2, '0');
     const name = item ? item.name : 'Empty';
-    return `<button class="inventory__slot${item ? ' is-filled' : ''}" type="button" data-inv-slot="${index}" aria-label="Pack slot ${index + 1}: ${name}" title="${item ? `${item.name} — ${item.detail}` : `Empty pack slot ${index + 1}`}">
+    const count = stack ? stack.count : 0;
+    const max = item ? stackMax(item.id) : 1;
+    const stackable = item && max > 1;
+    const countLabel = stackable ? `, ${count} of ${max}` : '';
+    const full = stackable && count >= max ? ' is-full' : '';
+    return `<button class="inventory__slot${item ? ' is-filled' : ''}${full}" type="button" data-inv-slot="${index}" aria-label="Pack slot ${index + 1}: ${name}${countLabel}" title="${item ? `${item.name}${stackable ? ` × ${count} / ${max}` : ''} — ${item.detail}` : `Empty pack slot ${index + 1}`}">
       <span class="inventory__slot-num" aria-hidden="true">${number}</span>
       ${item ? `<span class="inventory__slot-icon" aria-hidden="true">${item.icon}</span><span class="inventory__slot-name" aria-hidden="true">${item.name}</span>` : ''}
+      ${stackable ? `<span class="inventory__slot-count${full ? ' is-full' : ''}" aria-hidden="true">${count}</span>` : ''}
     </button>`;
   }).join('');
-  inventoryHotbar.innerHTML = hotbarItems.map((itemId, index) => {
-    const item = itemId ? ITEM_DEFS[itemId] : null;
+  inventoryHotbar.innerHTML = hotbarItems.map((stack, index) => {
+    const item = stack ? ITEM_DEFS[stack.id] : null;
     const name = item ? item.name : 'Empty';
-    return `<button class="inventory__hotbar-slot${item ? '' : ' is-empty'}" type="button" data-inv-hotbar="${index}" aria-label="Hotbar slot ${index + 1}: ${name}" aria-pressed="false" title="${name} (${index + 1})">
+    const qty = stack && item && item.maxStack > 1 && stack.count > 1 ? ` ×${stack.count}` : '';
+    return `<button class="inventory__hotbar-slot${item ? '' : ' is-empty'}" type="button" data-inv-hotbar="${index}" aria-label="Hotbar slot ${index + 1}: ${name}${qty}" aria-pressed="false" title="${name}${qty} (${index + 1})">
       <span class="inventory__hotbar-key" aria-hidden="true">${index + 1}</span>
       ${item ? `<span class="inventory__hotbar-icon" aria-hidden="true">${item.icon}</span>` : ''}
+      ${renderCountBadge('inventory__hotbar-count', stack, item, true)}
     </button>`;
   }).join('');
   syncInventoryUI();
@@ -3942,8 +4072,19 @@ function swapInventorySlot(index) {
   const stored = inventoryItems[index];
   const equipped = hotbarItems[selectedSlot];
   if (!stored && !equipped) return;
-  inventoryItems[index] = equipped;
-  hotbarItems[selectedSlot] = stored;
+  if (stored && equipped && stored.id === equipped.id && stackMax(stored.id) > 1) {
+    // Combining two stacks of the same item fills the pack slot first and
+    // leaves any overflow in the equipped hotbar stack.
+    const max = stackMax(stored.id);
+    const total = stored.count + equipped.count;
+    const packed = Math.min(max, total);
+    const carried = total - packed;
+    inventoryItems[index] = packed > 0 ? makeStack(stored.id, packed) : null;
+    hotbarItems[selectedSlot] = carried > 0 ? makeStack(stored.id, carried) : null;
+  } else {
+    inventoryItems[index] = equipped;
+    hotbarItems[selectedSlot] = stored;
+  }
   renderHotbar();
   selectSlot(selectedSlot, true);
   renderInventory();
@@ -4010,6 +4151,10 @@ function resetWalk() {
   player.strideAmount = 0;
   player.airAmount = 0;
   player.fov = settings.fov;
+  player.health = MAX_HEALTH;
+  player.stamina = MAX_STAMINA;
+  player.staminaDelay = 0;
+  player.exhausted = false;
 
   walked = 0;
   playTime = 0;
@@ -4017,6 +4162,11 @@ function resetWalk() {
   lastShownClock = '';
   jumpBuffer = 0;
   lastShownDistance = -1;
+  lastShownHealth = -1;
+  lastShownHealthPct = -1;
+  lastShownStamina = -1;
+  lastShownStaminaPct = -1;
+  lastStaminaState = '';
   lastUserHeading = NaN;
   updateHud(true);
 }
@@ -4541,10 +4691,23 @@ function update(dt) {
   }
   const hasInput = inputLength > 0.001;
 
-  const wantRun = keys.has('ShiftLeft') || keys.has('ShiftRight');
+  // Running drains stamina; pushing the touch joystick fully sprints too.
+  const runRequested = keys.has('ShiftLeft') || keys.has('ShiftRight') || (isTouchMode && inputLength > 0.92);
+  if (player.exhausted && player.stamina >= STAMINA_EXHAUSTED_RECOVER) player.exhausted = false;
+  const sprinting = runRequested && hasInput && !player.exhausted && player.stamina > 0;
   let maxSpeed = WALK_SPEED;
   if (isTouchMode && inputLength > 0.001) maxSpeed = TOUCH_SPEED;
-  if (wantRun) maxSpeed = RUN_SPEED;
+  if (sprinting) maxSpeed = RUN_SPEED;
+
+  if (sprinting && player.grounded) {
+    player.stamina = Math.max(0, player.stamina - STAMINA_SPRINT_DRAIN * dt);
+    player.staminaDelay = STAMINA_REGEN_DELAY;
+    if (player.stamina <= 0) player.exhausted = true;
+  } else if (player.staminaDelay > 0) {
+    player.staminaDelay = Math.max(0, player.staminaDelay - dt);
+  } else if (player.stamina < MAX_STAMINA) {
+    player.stamina = Math.min(MAX_STAMINA, player.stamina + STAMINA_REGEN_RATE * dt);
+  }
 
   // ---- Move across the plane ----
   const sinYaw = Math.sin(player.yaw);
@@ -4579,10 +4742,13 @@ function update(dt) {
 
   // ---- Jump ----
   jumpBuffer = Math.max(0, jumpBuffer - dt);
-  if (jumpBuffer > 0 && player.grounded) {
+  if (jumpBuffer > 0 && player.grounded && player.stamina >= STAMINA_JUMP_COST) {
     player.vy = JUMP_SPEED;
     player.grounded = false;
     jumpBuffer = 0;
+    player.stamina = Math.max(0, player.stamina - STAMINA_JUMP_COST);
+    player.staminaDelay = STAMINA_REGEN_DELAY;
+    if (player.stamina <= 0) player.exhausted = true;
   }
 
   if (!player.grounded) {
@@ -4598,7 +4764,7 @@ function update(dt) {
   // ---- Head bob (subtle, and disabled with reduced-motion preference) ----
   const bobTarget = reduceMotion || !player.grounded
     ? 0
-    : clamp(speed / WALK_SPEED, 0, 1.55) * (wantRun ? 1.12 : 1);
+    : clamp(speed / WALK_SPEED, 0, 1.55) * (sprinting ? 1.12 : 1);
   player.bobAmount += (bobTarget - player.bobAmount) * (1 - Math.exp(-9 * dt));
   if (player.grounded) player.bobPhase += speed * dt * 1.95;
 
@@ -4609,7 +4775,7 @@ function update(dt) {
   player.airAmount += (airTarget - player.airAmount) * (1 - Math.exp(-13 * dt));
 
   // ---- Field of view ----
-  const fovTarget = settings.fov + (wantRun && hasInput ? SPRINT_FOV_BOOST : 0);
+  const fovTarget = settings.fov + (sprinting ? SPRINT_FOV_BOOST : 0);
   player.fov += (fovTarget - player.fov) * (1 - Math.exp(-5.5 * dt));
 
   // ---- Nearby pickup prompt and touch Interact button ----
