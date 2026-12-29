@@ -628,13 +628,84 @@ const TERRAIN = {
   a3: 0.22, f3: 0.165, p3: 0.3, dx3: 0.5, dz3: -0.866,
 };
 
-function terrainHeight(x, z) {
+// Water system: a shared water table fills smooth, world-anchored basins in
+// the rolling terrain. Low-frequency domain-warped waves carve endless ponds,
+// lakes and connecting channels; each world also gets one starter pond just
+// ahead of the clearing so the water is easy to find on a first walk.
+const WATER_LEVEL = -1.05;
+const WATER_BASIN_DEPTH = 1.5;
+const MAX_WADE_DEPTH = 1.15;
+const WATER_FIELD = {
+  freqX: 0.047,
+  freqZ: 0.041,
+  edge: 0.62,
+  center: 1.05,
+  warpA: 0.85,
+  warpB: 0.80,
+  offset: [3.1, 7.4],
+  phase: [0.8, 2.1, 4.3],
+  starterPond: [-13, -21, 14],
+};
+
+function baseTerrainHeight(x, z) {
   const t = TERRAIN;
   return (
     t.a1 * Math.sin(x * t.f1 + t.p1) * Math.cos(z * t.f1 + t.q1) +
     t.a2 * Math.sin((x * t.dx2 + z * t.dz2) * t.f2 + t.p2) +
     t.a3 * Math.sin((x * t.dx3 + z * t.dz3) * t.f3 + t.p3)
   );
+}
+
+function lakeNoiseField(x, z, offset, phase) {
+  const f = WATER_FIELD;
+  const a = x * f.freqX + offset[0];
+  const b = z * f.freqZ + offset[1];
+  const wa = a + f.warpA * Math.sin(b * 1.15 + phase[0]);
+  const wb = b + f.warpB * Math.sin(a * 1.05 + phase[1]);
+  return Math.sin(wa) * Math.cos(wb) + 0.42 * Math.sin(wa * 0.7 + wb * 0.9 + phase[2]);
+}
+
+function lakeKernelAt(x, z, offset, phase, starterPond) {
+  const f = WATER_FIELD;
+  let lake = smoothstepRange(f.edge, f.center, lakeNoiseField(x, z, offset, phase));
+  if (starterPond && starterPond[2] > 0.01) {
+    const dist = Math.hypot(x - starterPond[0], z - starterPond[1]);
+    const radius = starterPond[2];
+    const starter = 1 - smoothstepRange(radius * 0.35, radius, dist);
+    if (starter > lake) lake = starter;
+  }
+  return lake;
+}
+
+function lakeKernel(x, z) {
+  const f = WATER_FIELD;
+  return lakeKernelAt(x, z, f.offset, f.phase, f.starterPond);
+}
+
+function terrainHeightWith(x, z, offset, phase, starterPond) {
+  const base = baseTerrainHeight(x, z);
+  const lake = lakeKernelAt(x, z, offset, phase, starterPond);
+  if (lake <= 0.0001) return base;
+  const bottom = WATER_LEVEL - WATER_BASIN_DEPTH * lake;
+  return base + (bottom - base) * lake;
+}
+
+function terrainHeight(x, z) {
+  const base = baseTerrainHeight(x, z);
+  const lake = lakeKernel(x, z);
+  if (lake <= 0.0001) return base;
+  const bottom = WATER_LEVEL - WATER_BASIN_DEPTH * lake;
+  return base + (bottom - base) * lake;
+}
+
+// Height the walker's feet rest at. Deep water acts like a gentle float: the
+// wader's legs sink below the surface but their eyes always stay above it.
+function walkSurfaceY(x, z) {
+  return Math.max(terrainHeight(x, z), WATER_LEVEL - MAX_WADE_DEPTH);
+}
+
+function waterDepthAt(x, z) {
+  return WATER_LEVEL - terrainHeight(x, z);
 }
 
 function terrainGradient(x, z) {
@@ -656,23 +727,42 @@ function terrainGradient(x, z) {
 const glslNumber = (value) => Number(value).toFixed(6);
 
 const TERRAIN_GLSL = `
-float terrainHeight(vec2 p) {
+uniform vec2 uWaterOffset;
+uniform vec3 uWaterPhase;
+uniform vec4 uStarterPond; // x, z, radius, active
+uniform float uWaterLevel;
+uniform float uWaterDepth;
+
+float baseTerrainHeight(vec2 p) {
   return ${glslNumber(TERRAIN.a1)} * sin(p.x * ${glslNumber(TERRAIN.f1)} + ${glslNumber(TERRAIN.p1)}) * cos(p.y * ${glslNumber(TERRAIN.f1)} + ${glslNumber(TERRAIN.q1)})
     + ${glslNumber(TERRAIN.a2)} * sin((p.x * ${glslNumber(TERRAIN.dx2)} + p.y * ${glslNumber(TERRAIN.dz2)}) * ${glslNumber(TERRAIN.f2)} + ${glslNumber(TERRAIN.p2)})
     + ${glslNumber(TERRAIN.a3)} * sin((p.x * ${glslNumber(TERRAIN.dx3)} + p.y * ${glslNumber(TERRAIN.dz3)}) * ${glslNumber(TERRAIN.f3)} + ${glslNumber(TERRAIN.p3)});
 }
 
-vec2 terrainGradient(vec2 p) {
-  float c1 = cos(p.x * ${glslNumber(TERRAIN.f1)} + ${glslNumber(TERRAIN.p1)});
-  float s1 = sin(p.x * ${glslNumber(TERRAIN.f1)} + ${glslNumber(TERRAIN.p1)});
-  float cz = cos(p.y * ${glslNumber(TERRAIN.f1)} + ${glslNumber(TERRAIN.q1)});
-  float sz = sin(p.y * ${glslNumber(TERRAIN.f1)} + ${glslNumber(TERRAIN.q1)});
-  float c2 = cos((p.x * ${glslNumber(TERRAIN.dx2)} + p.y * ${glslNumber(TERRAIN.dz2)}) * ${glslNumber(TERRAIN.f2)} + ${glslNumber(TERRAIN.p2)}) * ${glslNumber(TERRAIN.a2 * TERRAIN.f2)};
-  float c3 = cos((p.x * ${glslNumber(TERRAIN.dx3)} + p.y * ${glslNumber(TERRAIN.dz3)}) * ${glslNumber(TERRAIN.f3)} + ${glslNumber(TERRAIN.p3)}) * ${glslNumber(TERRAIN.a3 * TERRAIN.f3)};
-  return vec2(
-    ${glslNumber(TERRAIN.a1)} * c1 * ${glslNumber(TERRAIN.f1)} * cz + c2 * ${glslNumber(TERRAIN.dx2)} + c3 * ${glslNumber(TERRAIN.dx3)},
-    -${glslNumber(TERRAIN.a1)} * s1 * ${glslNumber(TERRAIN.f1)} * sz + c2 * ${glslNumber(TERRAIN.dz2)} + c3 * ${glslNumber(TERRAIN.dz3)}
-  );
+float lakeNoiseField(vec2 p) {
+  float a = p.x * ${glslNumber(WATER_FIELD.freqX)} + uWaterOffset.x;
+  float b = p.y * ${glslNumber(WATER_FIELD.freqZ)} + uWaterOffset.y;
+  float wa = a + ${glslNumber(WATER_FIELD.warpA)} * sin(b * 1.15 + uWaterPhase.x);
+  float wb = b + ${glslNumber(WATER_FIELD.warpB)} * sin(a * 1.05 + uWaterPhase.y);
+  return sin(wa) * cos(wb) + 0.42 * sin(wa * 0.7 + wb * 0.9 + uWaterPhase.z);
+}
+
+float lakeKernel(vec2 p) {
+  float lake = smoothstep(${glslNumber(WATER_FIELD.edge)}, ${glslNumber(WATER_FIELD.center)}, lakeNoiseField(p));
+  if (uStarterPond.w > 0.001) {
+    float d = distance(p, uStarterPond.xy);
+    float starter = 1.0 - smoothstep(uStarterPond.z * 0.35, uStarterPond.z, d);
+    lake = max(lake, starter);
+  }
+  return lake;
+}
+
+float terrainHeight(vec2 p) {
+  float base = baseTerrainHeight(p);
+  float lake = lakeKernel(p);
+  if (lake <= 0.0001) return base;
+  float bottom = uWaterLevel - uWaterDepth * lake;
+  return mix(base, bottom, lake);
 }
 `;
 
@@ -682,30 +772,30 @@ vec2 terrainGradient(vec2 p) {
 // anchored to the ground and endless in every direction.
 const GRASS_LAYERS = [
   {
-    cellSize: 0.95,
-    cells: 38, // period 36.1 m, covers +/-18.05 m; blades vanish by 16.5 m
-    tufts: 2,
-    blades: 7,
+    cellSize: 0.9,
+    cells: 40, // period 36 m, covers +/-18 m; blades vanish by 16.5 m
+    tufts: 3,
+    blades: 6,
     segments: 3,
     seed: 11,
     fadeStart: 9.5,
     fadeEnd: 16.5,
-    bare: 0.33, // lush clumps with worn, bare ground between them
-    sparse: 1.2,
-    size: 1.0,
+    bare: 0.26, // lush clumps spill further into the worn patches
+    sparse: 1.62,
+    size: 1.04,
   },
   {
-    cellSize: 2.0,
-    cells: 32, // period 64 m, covers +/-32 m; blades vanish by 29 m
+    cellSize: 1.8,
+    cells: 36, // period 64.8 m, covers +/-32.4 m; blades vanish by 29 m
     tufts: 3,
     blades: 4,
     segments: 2,
     seed: 29,
     fadeStart: 13.0,
     fadeEnd: 29.0,
-    bare: 0.22, // gentle clumping so the near clumps dissolve into cover
-    sparse: 1.35,
-    size: 1.2,
+    bare: 0.16, // gentle clumping so the near clumps dissolve into cover
+    sparse: 1.58,
+    size: 1.25,
     far: true, // skipped on Low graphics quality
   },
 ];
@@ -752,26 +842,40 @@ const DEFAULT_WORLD_SEED = 1033;
 const DEFAULT_WORLD_LAYOUT = {
   treeSeed: 1033,
   pickupSeed: 4821,
+  vegetationSeed: 2719,
   forestMacroOffset: [0.0, 2.1],
   forestMidOffset: [0.0, 0.0],
   grassMacroOffset: [9.25, 16.4],
   grassMidOffset: [26.3, 34.9],
   grassSeeds: [11, 29],
+  waterOffset: [3.1, 7.4],
+  waterPhase: [0.8, 2.1, 4.3],
+  starterPond: [-13, -21, 14],
 };
 let worldSeed = DEFAULT_WORLD_SEED;
 let worldLayout = DEFAULT_WORLD_LAYOUT;
 let worldGrassSeeds = DEFAULT_WORLD_LAYOUT.grassSeeds.slice();
+
+// Starter pickups and the first steps of the clearing must stay on dry land.
+const SPAWN_DRY_POINTS = [
+  [0, 0], [0, -2.05], [0.85, -2.05], [-1.15, -2.05], [1.55, -3.75],
+  [-3.05, -3.55], [3.25, -3.45], [-2.35, -5.45], [4.35, -3.15],
+];
 
 function deriveWorldLayout(seed) {
   if (seed === DEFAULT_WORLD_SEED) {
     return {
       treeSeed: DEFAULT_WORLD_LAYOUT.treeSeed,
       pickupSeed: DEFAULT_WORLD_LAYOUT.pickupSeed,
+      vegetationSeed: DEFAULT_WORLD_LAYOUT.vegetationSeed,
       forestMacroOffset: DEFAULT_WORLD_LAYOUT.forestMacroOffset.slice(),
       forestMidOffset: DEFAULT_WORLD_LAYOUT.forestMidOffset.slice(),
       grassMacroOffset: DEFAULT_WORLD_LAYOUT.grassMacroOffset.slice(),
       grassMidOffset: DEFAULT_WORLD_LAYOUT.grassMidOffset.slice(),
       grassSeeds: DEFAULT_WORLD_LAYOUT.grassSeeds.slice(),
+      waterOffset: DEFAULT_WORLD_LAYOUT.waterOffset.slice(),
+      waterPhase: DEFAULT_WORLD_LAYOUT.waterPhase.slice(),
+      starterPond: DEFAULT_WORLD_LAYOUT.starterPond.slice(),
     };
   }
 
@@ -798,14 +902,48 @@ function deriveWorldLayout(seed) {
     if (val >= 0.5 && val <= 0.78) break;
   }
 
+  // New-world extras are drawn after the original fields so every existing
+  // seed keeps its exact groves, pickups and grass clumps.
+  const vegetationSeed = Math.floor(rand() * 1e9);
+  let waterOffset = DEFAULT_WORLD_LAYOUT.waterOffset.slice();
+  let waterPhase = DEFAULT_WORLD_LAYOUT.waterPhase.slice();
+  let starterPond = DEFAULT_WORLD_LAYOUT.starterPond.slice();
+  for (let attempt = 0; attempt < 36; attempt++) {
+    const offset = [range(0, 100), range(0, 100)];
+    const phase = [range(0, Math.PI * 2), range(0, Math.PI * 2), range(0, Math.PI * 2)];
+    const side = rand() < 0.5 ? -1 : 1;
+    const angle = -Math.PI / 2 + side * range(0.25, 0.95);
+    const dist = range(18, 24);
+    const radius = range(11.5, 14.5);
+    const pond = [Math.cos(angle) * dist, Math.sin(angle) * dist, radius];
+    if (dist - radius * 0.62 < 10.5) continue;
+    let dry = true;
+    for (const point of SPAWN_DRY_POINTS) {
+      if (terrainHeightWith(point[0], point[1], offset, phase, pond) < WATER_LEVEL + 0.62) {
+        dry = false;
+        break;
+      }
+    }
+    if (!dry) continue;
+    if (terrainHeightWith(pond[0], pond[1], offset, phase, pond) > WATER_LEVEL - 0.7) continue;
+    waterOffset = offset;
+    waterPhase = phase;
+    starterPond = pond;
+    break;
+  }
+
   return {
     treeSeed,
     pickupSeed,
+    vegetationSeed,
     forestMacroOffset,
     forestMidOffset,
     grassMacroOffset,
     grassMidOffset,
     grassSeeds,
+    waterOffset,
+    waterPhase,
+    starterPond,
   };
 }
 
@@ -835,6 +973,8 @@ const QUALITY_PRESETS = {
     farGrass: true,
     treeFadeStart: TREE_FADE_START,
     treeFadeEnd: TREE_FADE_END,
+    vegFadeStart: 40,
+    vegFadeEnd: 52,
     aniso: 'auto',
     note: 'Adapts resolution and detail to this device. Recommended.',
   },
@@ -843,24 +983,30 @@ const QUALITY_PRESETS = {
     farGrass: false,
     treeFadeStart: 72,
     treeFadeEnd: 104,
+    vegFadeStart: 25,
+    vegFadeEnd: 35,
     aniso: 0,
-    note: 'Lower resolution, near grass only and a shorter forest view.',
+    note: 'Lower resolution, near grass only, a shorter forest view and nearby undergrowth.',
   },
   medium: {
     pixelRatioCap: 1.4,
     farGrass: true,
     treeFadeStart: 102,
     treeFadeEnd: 144,
+    vegFadeStart: 34,
+    vegFadeEnd: 45,
     aniso: 4,
-    note: 'Balanced resolution, full grass and a medium forest view.',
+    note: 'Balanced resolution, full grass, undergrowth and a medium forest view.',
   },
   high: {
     pixelRatioCap: 2,
     farGrass: true,
     treeFadeStart: TREE_FADE_START,
     treeFadeEnd: TREE_FADE_END,
+    vegFadeStart: 40,
+    vegFadeEnd: 52,
     aniso: 'max',
-    note: 'Full resolution, full grass, the farthest trees and sharpest ground.',
+    note: 'Full resolution, full grass, the farthest trees, undergrowth and sharpest ground.',
   },
 };
 
@@ -1064,8 +1210,11 @@ void main() {
   float h = terrainHeight(xz);
   vec3 world = vec3(xz.x, h, xz.y);
   vWorld = world;
-  vec2 g = terrainGradient(xz);
-  vNormal = normalize(vec3(-g.x, 1.0, -g.y));
+  // Finite-difference normal so the pond banks catch the same rolling light.
+  float e = 0.32;
+  float hx = terrainHeight(xz + vec2(e, 0.0));
+  float hz = terrainHeight(xz + vec2(0.0, e));
+  vNormal = normalize(vec3(h - hx, e, h - hz));
   gl_Position = uViewProj * vec4(world, 1.0);
 }
 `;
@@ -1090,6 +1239,8 @@ uniform float uFogDensity;
 uniform float uFogPower;
 uniform vec2 uGrassMacroOffset;
 uniform vec2 uGrassMidOffset;
+uniform float uWaterLevel;
+uniform float uTime;
 
 float hash21(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -1137,6 +1288,22 @@ void main() {
   ground = mix(ground, ground * 0.58 + mossCol * 0.46, mossMix);
   // Worn, dry earth on the bare patches.
   ground = mix(ground, ground * vec3(1.1, 0.99, 0.85), dry * 0.26);
+
+  // Damp clay and pale silt along the waterline, then a dark muddy bed with
+  // slow light caustics beneath the ponds.
+  float wetBand = smoothstep(uWaterLevel + 0.62, uWaterLevel + 0.02, vWorld.y);
+  vec3 silt = vec3(0.36, 0.31, 0.21) * (0.78 + 0.3 * patches) * mix(vec3(1.04, 0.98, 0.9), vec3(0.92, 1.0, 1.0), drift);
+  ground = mix(ground, mix(ground * 0.66, silt, 0.52), wetBand * 0.62);
+  float submerged = smoothstep(uWaterLevel + 0.02, uWaterLevel - 0.24, vWorld.y);
+  if (submerged > 0.001) {
+    vec2 cp = p * 2.35;
+    float c1 = sin(cp.x + uTime * 0.72 + sin(cp.y * 1.35 + uTime * 0.42) * 1.15);
+    float c2 = sin(cp.y * 1.18 - uTime * 0.58 + sin(cp.x * 1.62 - uTime * 0.31) * 0.95);
+    float caustic = smoothstep(0.18, 0.92, c1 * c2 * 0.5 + 0.5);
+    vec3 bed = mix(ground * 0.45, vec3(0.17, 0.155, 0.105) * (0.72 + 0.35 * patches), 0.65);
+    ground = mix(ground, bed, submerged * 0.82);
+    ground += vec3(0.12, 0.15, 0.10) * uFlatLight * caustic * submerged * 0.55;
+  }
 
   // Gentle daylight lift so the floor sits well under the pale sky.
   ground = ground * 1.08 + vec3(0.012, 0.012, 0.006);
@@ -1212,13 +1379,19 @@ void main() {
     return;
   }
 
-  // Root every tuft in the rolling terrain.
+  // Root every tuft in the rolling terrain, and thin the blades out as the
+  // root approaches the waterline so open water and silt stay clear.
   float groundY = terrainHeight(wrappedBase);
+  float shoreDry = smoothstep(uWaterLevel - 0.02, uWaterLevel + 0.24, groundY);
+  if (shoreDry <= 0.01) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
 
   float heading = aParams.x;
   float lean = aParams.y;
-  float height = aParams.z * fade;
-  float width = aParams.w * fade;
+  float height = aParams.z * fade * shoreDry;
+  float width = aParams.w * fade * mix(0.55, 1.0, shoreDry);
   float dryness = aTint.x;
   float vary = aTint.y;
 
@@ -1301,6 +1474,329 @@ float hash21(vec2 p) {
 void main() {
   vec3 col = mix(vColor, vFogColor, vFog);
   col = clamp(col, 0.0, 1.0);
+  float dither = (hash21(gl_FragCoord.xy) - 0.5) / 255.0;
+  outColor = vec4(col + dither, 1.0);
+}
+`;
+
+/* --------------------------------------------------------------------------
+   Water shaders — a camera-centred water table sampled over the carved basins.
+   The vertex pass reads the shared terrain height to know the depth of every
+   basin, then the fragment pass draws a flat, translucent surface with sky
+   reflection, fresnel, sun/moon glints, shore foam and walker ripples.
+   -------------------------------------------------------------------------- */
+
+const WATER_VERTEX_SHADER = `#version 300 es
+precision highp float;
+
+in vec2 aOffset;
+uniform mat4 uViewProj;
+uniform vec3 uCamPos;
+uniform float uTime;
+uniform float uWind;
+uniform float uFadeStart;
+uniform float uFadeEnd;
+uniform float uFogDensity;
+uniform float uFogPower;
+uniform vec3 uHorizonCol;
+uniform vec3 uGlowTint;
+uniform vec3 uSunHorizon;
+
+${TERRAIN_GLSL}
+
+out vec3 vWorld;
+out float vDepth;
+out float vFog;
+out vec3 vFogColor;
+
+void main() {
+  vec2 xz = uCamPos.xz + aOffset;
+  float ground = terrainHeight(xz);
+  float depth = uWaterLevel - ground;
+  vec2 toCam = xz - uCamPos.xz;
+  float dist = length(toCam);
+  float edgeFade = 1.0 - smoothstep(uFadeStart, uFadeEnd, dist);
+
+  // Calm, depth-damped swells; the surface stays flat right at the shore.
+  float waveAmp = 0.018 * uWind * clamp(depth, 0.0, 0.65) * edgeFade;
+  float wave = sin(xz.x * 0.52 + xz.y * 0.24 + uTime * 1.05)
+    + 0.62 * sin(xz.y * 0.61 - xz.x * 0.31 - uTime * 0.87)
+    + 0.35 * sin((xz.x + xz.y) * 0.95 + uTime * 1.6);
+  vec3 world = vec3(xz.x, uWaterLevel + wave * waveAmp, xz.y);
+  gl_Position = uViewProj * vec4(world, 1.0);
+
+  vWorld = world;
+  vDepth = depth;
+
+  float fog = 1.0 - exp(-pow(dist * uFogDensity, uFogPower));
+  fog = max(fog, smoothstep(uFadeStart + 18.0, uFadeEnd, dist));
+  vec2 hd = normalize(toCam + vec2(1e-5));
+  float sdH = max(dot(hd, normalize(uSunHorizon.xz + vec2(1e-5))), 0.0);
+  float glow = pow(sdH, 64.0) * 0.08 + pow(sdH, 10.0) * 0.05;
+  vFog = clamp(fog, 0.0, 1.0);
+  vFogColor = uHorizonCol + uGlowTint * glow;
+}
+`;
+
+const WATER_FRAGMENT_SHADER = `#version 300 es
+precision highp float;
+
+in vec3 vWorld;
+in float vDepth;
+in float vFog;
+in vec3 vFogColor;
+out vec4 outColor;
+
+uniform vec3 uCamPos;
+uniform vec3 uLightDir;
+uniform vec3 uKeyColor;
+uniform vec3 uAmbientColor;
+uniform vec3 uSceneLight;
+uniform vec3 uZenithCol;
+uniform vec3 uHorizonCol;
+uniform vec3 uGlowTint;
+uniform vec3 uSunHorizon;
+uniform float uTime;
+uniform float uWind;
+uniform vec4 uRipple; // x, z, strength, unused
+
+float hash21(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+void main() {
+  // Land pixels inside the flat water mesh are discarded; the shoreline
+  // alpha fade hides the mesh edge where it meets the terrain.
+  if (vDepth <= 0.006) discard;
+
+  vec2 p = vWorld.xz;
+  float t = uTime;
+  float calm = 0.6 + 0.4 * uWind;
+
+  // Layered analytic ripples for the surface normal.
+  float a1 = p.x * 0.85 + p.y * 0.38 + t * 1.25;
+  float a2 = p.y * 1.05 - p.x * 0.55 - t * 0.95;
+  float a3 = (p.x + p.y) * 2.1 + t * 1.9;
+  float a4 = (p.x - p.y * 0.7) * 3.4 - t * 2.4;
+  float dx = cos(a1) * 0.060 + cos(a2) * 0.045 + cos(a3) * 0.014 + cos(a4) * 0.006;
+  float dz = cos(a1) * 0.027 - cos(a2) * 0.086 + cos(a3) * 0.014 - cos(a4) * 0.008;
+  dx *= calm;
+  dz *= calm;
+
+  // Concentric rings spreading from a wading walker.
+  if (uRipple.z > 0.001) {
+    vec2 rd = p - uRipple.xy;
+    float r = length(rd) + 1e-4;
+    float ringPhase = r * 6.2 - t * 6.4;
+    float amp = uRipple.z * 0.15 * smoothstep(0.0, 0.45, r) * exp(-r * 0.22);
+    dx += (rd.x / r) * cos(ringPhase) * amp * 1.6;
+    dz += (rd.y / r) * cos(ringPhase) * amp * 1.6;
+  }
+
+  vec3 n = normalize(vec3(-dx, 1.0, -dz));
+  vec3 V = normalize(uCamPos - vWorld);
+  float ndv = max(dot(n, V), 0.0);
+  float fresnel = 0.025 + 0.975 * pow(1.0 - ndv, 5.0);
+
+  // Reflected sky gradient and a warm/cool horizon glow toward the sun or moon.
+  vec3 R = reflect(-V, n);
+  if (R.y < 0.0) R.y = -R.y;
+  vec3 reflection = mix(uHorizonCol, uZenithCol, smoothstep(0.02, 0.55, R.y));
+  vec2 glowXZ = normalize(uSunHorizon.xz + vec2(1e-5));
+  float glowRefl = pow(max(dot(normalize(R.xz + vec2(1e-5)), glowXZ), 0.0), 6.0)
+    * (1.0 - smoothstep(0.0, 0.6, R.y));
+  reflection += uGlowTint * glowRefl * 0.35;
+
+  // Water body: green-brown shallows sinking into cool teal depths.
+  float deep = smoothstep(0.0, 0.95, vDepth);
+  vec3 shallowCol = vec3(0.17, 0.25, 0.17) * uSceneLight;
+  vec3 deepCol = vec3(0.035, 0.105, 0.115) * mix(vec3(1.0), uSceneLight, 0.85);
+  vec3 body = mix(shallowCol, deepCol, deep);
+  body *= 0.72 + 0.35 * max(dot(n, uLightDir), 0.0);
+  body += uAmbientColor * vec3(0.035, 0.05, 0.055);
+
+  // Sun / moon glints.
+  vec3 H = normalize(normalize(uLightDir) + V);
+  float spec = pow(max(dot(n, H), 0.0), 220.0) * 1.6 + pow(max(dot(n, H), 0.0), 24.0) * 0.10;
+  vec3 specCol = uKeyColor * spec * (0.4 + 0.6 * deep);
+
+  vec3 col = mix(body, reflection, fresnel) + specCol;
+
+  // Soft, gently pulsing foam along the waterline.
+  float shore = 1.0 - smoothstep(0.0, 0.20, vDepth);
+  float foamWave = sin(p.x * 3.8 + sin(p.y * 2.7 + t * 0.5) * 1.3 + t * 1.15) * 0.5 + 0.5;
+  float foam = shore * smoothstep(0.45, 0.85, foamWave) * (1.0 - smoothstep(0.12, 0.24, vDepth));
+  vec3 foamCol = mix(vec3(0.78, 0.82, 0.76), uHorizonCol, 0.35) * mix(vec3(1.0), uSceneLight, 0.7);
+  col = mix(col, foamCol, foam * 0.45);
+
+  col = clamp(col, 0.0, 1.0);
+  col = mix(col, vFogColor, vFog);
+  float alpha = smoothstep(0.0, 0.16, vDepth) * mix(0.52, 0.90, deep);
+  alpha = mix(alpha, 1.0, vFog * 0.85);
+  float dither = (hash21(gl_FragCoord.xy) - 0.5) / 255.0;
+  outColor = vec4(col + dither, clamp(alpha, 0.0, 1.0));
+}
+`;
+
+/* --------------------------------------------------------------------------
+   Dark undergrowth / meadow atlas shader (ferns, wildflowers, berry bushes,
+   reeds, lily pads). Each instance is one curved, alpha-cut card rooted in
+   the world with wind sway and the shared forest lighting and haze.
+   -------------------------------------------------------------------------- */
+
+const VEG_VERTEX_SHADER = `#version 300 es
+precision highp float;
+
+layout(location = 0) in vec2 aCard;  // u across width, v root to tip
+layout(location = 1) in vec3 aBase;  // root position
+layout(location = 2) in vec4 aShape; // width, height, yaw, lean
+layout(location = 3) in vec4 aMisc;  // atlas cell, bend, sway, tint
+
+uniform mat4 uViewProj;
+uniform vec3 uCamPos;
+uniform vec3 uSunHorizon;
+uniform float uTime;
+uniform float uWind;
+uniform vec2 uWindDir;
+uniform float uFadeStart;
+uniform float uFadeEnd;
+uniform float uFogDensity;
+uniform float uFogPower;
+uniform vec3 uHorizonCol;
+uniform vec3 uGlowTint;
+
+out vec2 vCard;
+out float vCell;
+out float vTint;
+out vec3 vWorld;
+out vec3 vNormal;
+out vec3 vFogColor;
+out float vFog;
+
+void main() {
+  float width = aShape.x;
+  float height = aShape.y;
+  float yaw = aShape.z;
+  float lean = aShape.w;
+  float cell = aMisc.x;
+  float bend = aMisc.y;
+  float sway = aMisc.z;
+  float tint = aMisc.w;
+
+  vec2 toCam = aBase.xz - uCamPos.xz;
+  float dist = length(toCam);
+  float fade = 1.0 - smoothstep(uFadeStart, uFadeEnd, dist);
+  if (fade <= 0.003) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
+  float scaleFade = mix(0.35, 1.0, fade);
+  width *= scaleFade;
+  height *= scaleFade;
+
+  float u = aCard.x;
+  float v = aCard.y;
+  float lx = (u - 0.5) * width;
+  float ly = v * height;
+  float lz = bend * v * v * height;
+
+  float cl = cos(lean), sl = sin(lean);
+  vec3 q = vec3(lx, ly * cl - lz * sl, ly * sl + lz * cl);
+  float cy = cos(yaw), sy = sin(yaw);
+  vec3 r = vec3(q.x * cy + q.z * sy, q.y, -q.x * sy + q.z * cy);
+
+  vec3 nl = vec3(0.0, -sl, cl);
+  vec3 nr = vec3(nl.x * cy + nl.z * sy, nl.y, -nl.x * sy + nl.z * cy);
+
+  float phase = aBase.x * 0.63 + aBase.z * 0.81 + cell * 1.7 + tint * 3.0;
+  float gust = sin(uTime * 0.95 + aBase.x * 0.14 + aBase.z * 0.11) * 0.5 + 0.5;
+  float flutter = sin(uTime * 2.1 + phase) * 0.5 + sin(uTime * 3.4 + phase * 1.6) * 0.3;
+  float bendW = v * v * sway * uWind;
+  vec2 swayXZ = uWindDir * ((flutter * 0.35 + gust * 0.65) * bendW * 0.09 * height);
+  swayXZ += vec2(-uWindDir.y, uWindDir.x) * sin(uTime * 1.7 + phase * 1.2) * bendW * 0.035 * height;
+
+  vec3 world = aBase + r;
+  world.xz += swayXZ;
+  gl_Position = uViewProj * vec4(world, 1.0);
+
+  vCard = aCard;
+  vCell = cell;
+  vTint = tint;
+  vWorld = world;
+  // Lily pads are laid flat on the water, so their card faces the sky.
+  bool flatCard = cell > 7.5 && cell < 9.5;
+  vNormal = flatCard ? vec3(0.0, 1.0, 0.0) : normalize(mix(nr, vec3(0.0, 1.0, 0.0), 0.28));
+
+  float fog = 1.0 - exp(-pow(dist * uFogDensity, uFogPower));
+  vec2 hd = normalize(toCam + vec2(1e-5));
+  float sdH = max(dot(hd, normalize(uSunHorizon.xz + vec2(1e-5))), 0.0);
+  float glow = pow(sdH, 64.0) * 0.08 + pow(sdH, 10.0) * 0.05;
+  vFog = clamp(fog, 0.0, 1.0);
+  vFogColor = uHorizonCol + uGlowTint * glow;
+}
+`;
+
+const VEG_FRAGMENT_SHADER = `#version 300 es
+precision highp float;
+
+in vec2 vCard;
+in float vCell;
+in float vTint;
+in vec3 vWorld;
+in vec3 vNormal;
+in vec3 vFogColor;
+in float vFog;
+out vec4 outColor;
+
+uniform sampler2D uAtlas;
+uniform vec3 uCamPos;
+uniform vec3 uLightDir;
+uniform vec3 uKeyColor;
+uniform vec3 uAmbientColor;
+
+float hash21(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+void main() {
+  float cell = floor(vCell + 0.5);
+  float cellCol = mod(cell, 4.0);
+  float row = floor(cell / 4.0);
+  // Canvas rows run top to bottom while cards grow from v = 0 at the root.
+  vec2 local = vec2(0.03 + 0.94 * vCard.x, 0.03 + 0.94 * (1.0 - vCard.y));
+  vec2 atlasUv = vec2(cellCol + local.x, row + local.y) * 0.25;
+  vec4 tex = texture(uAtlas, atlasUv);
+  float camDist = distance(vWorld, uCamPos);
+  // Raise the alpha threshold with distance: mipmapping averages leaf edges
+  // with transparent padding, so a low far cutoff would turn every card into
+  // a solid leafy blob instead of keeping its silhouette.
+  float cutoff = mix(0.34, 0.55, smoothstep(10.0, 42.0, camDist));
+  if (tex.a < cutoff) discard;
+
+  vec3 albedo = tex.rgb;
+  albedo *= vec3(0.94 + 0.12 * vTint, 0.98 + 0.06 * vTint, 0.92 - 0.04 * vTint);
+  vec3 toCamV = uCamPos - vWorld;
+  vec3 toCam = toCamV / max(length(toCamV), 1e-4);
+  vec3 n = normalize(vNormal);
+  float ndl = dot(n, uLightDir);
+  float wrap = ndl * 0.5 + 0.5;
+  float sky = n.y * 0.5 + 0.5;
+  float key = 0.12 + 0.80 * wrap;
+  float fill = 0.32 + 0.24 * sky;
+  vec3 lit = albedo * (key * uKeyColor + fill * uAmbientColor);
+  float back = pow(max(dot(-toCam, normalize(uLightDir)), 0.0), 3.0);
+  lit += albedo * uKeyColor * vec3(0.18, 0.17, 0.09) * back * 0.4;
+  lit *= mix(0.68, 1.0, smoothstep(0.0, 0.5, vCard.y));
+  // Keep undergrowth deeper and slightly more muted than sunlit grass so the
+  // leaves nestle into the meadow instead of glowing like neon cutouts.
+  lit *= 0.72;
+  lit = mix(lit, vec3(dot(lit, vec3(0.24, 0.69, 0.07))), 0.14);
+
+  vec3 col = clamp(mix(lit, vFogColor, vFog), 0.0, 1.0);
   float dither = (hash21(gl_FragCoord.xy) - 0.5) / 255.0;
   outColor = vec4(col + dither, 1.0);
 }
@@ -2040,6 +2536,8 @@ function buildGrassInstances(layer, seed = layer.seed) {
       for (let t = 0; t < layer.tufts; t++) {
         const tx = (cx + 0.08 + 0.84 * rand()) * layer.cellSize - half;
         const tz = (cz + 0.08 + 0.84 * rand()) * layer.cellSize - half;
+        // Water masking happens in the vertex shader against the wrapped
+        // world position, because this tile repeats around the camera.
         const field = sampleGrassField(tx, tz);
         const density = smoothstepRange(layer.bare, layer.bare + 0.2, field.val);
 
@@ -2149,6 +2647,286 @@ function rebuildGrassLayers() {
 }
 
 /* --------------------------------------------------------------------------
+   Undergrowth scatter (ferns, broadleaf sprays, berry bushes, wildflowers,
+   seed heads, rosettes, shore reeds and lily pads). Like the spruce forest it
+   is deterministic and world-anchored in cells that follow the camera; every
+   sprig is a curved alpha-cut card on the painted 4 x 4 atlas.
+   -------------------------------------------------------------------------- */
+
+const VEG_CELL_SIZE = 3.4;
+const VEG_CELLS = {
+  fern: 0,
+  sprayDeep: 1,
+  sprayOlive: 2,
+  berry: 3,
+  daisy: 4,
+  buttercup: 5,
+  fireweed: 6,
+  reeds: 7,
+  lilyPad: 8,
+  lilyFlower: 9,
+  seedHeads: 10,
+  herb: 11,
+  mushrooms: 12,
+};
+
+// Card dimensions in metres: width range, height range, bend, wind sway. The
+// card is larger than the painted silhouette because each atlas cell leaves
+// alpha padding around its leaves; these sizes give natural plant dimensions
+// (roughly 0.4-1.2 m wide and 0.3-2 m tall depending on species).
+const VEG_SPECS = {
+  0: { width: [1.0, 1.42], height: [0.72, 1.02], bend: [0.06, 0.2], sway: [0.55, 0.95] },
+  1: { width: [1.02, 1.46], height: [0.62, 0.96], bend: [0.08, 0.24], sway: [0.6, 1.0] },
+  2: { width: [1.04, 1.48], height: [0.62, 0.96], bend: [0.08, 0.24], sway: [0.6, 1.0] },
+  3: { width: [1.12, 1.58], height: [0.72, 1.06], bend: [0.06, 0.18], sway: [0.45, 0.8] },
+  4: { width: [0.58, 0.86], height: [0.36, 0.56], bend: [0.04, 0.14], sway: [0.7, 1.1] },
+  5: { width: [0.54, 0.8], height: [0.36, 0.54], bend: [0.04, 0.14], sway: [0.7, 1.1] },
+  6: { width: [0.7, 1.02], height: [0.74, 1.08], bend: [0.05, 0.16], sway: [0.75, 1.2] },
+  7: { width: [1.08, 1.46], height: [1.32, 2.0], bend: [0.05, 0.16], sway: [0.9, 1.4] },
+  8: { width: [0.8, 1.4], height: [0.8, 1.4], bend: [0, 0], sway: [0.12, 0.22] },
+  9: { width: [0.86, 1.5], height: [0.92, 1.6], bend: [0, 0], sway: [0.12, 0.22] },
+  10: { width: [0.64, 0.94], height: [0.68, 1.0], bend: [0.06, 0.18], sway: [0.85, 1.3] },
+  11: { width: [0.82, 1.2], height: [0.62, 0.9], bend: [0.05, 0.16], sway: [0.6, 1.0] },
+  12: { width: [0.56, 0.84], height: [0.42, 0.64], bend: [0.02, 0.07], sway: [0.1, 0.24] },
+};
+
+const vegetationCellCache = new Map();
+let activeVegetation = [];
+let activeVegCellX = NaN;
+let activeVegCellZ = NaN;
+let vegInstancesDirty = true;
+
+function resetVegetation() {
+  vegetationCellCache.clear();
+  activeVegetation = [];
+  activeVegCellX = NaN;
+  activeVegCellZ = NaN;
+  vegInstancesDirty = true;
+}
+
+function vegCellHash(cx, cz, salt) {
+  const seed = worldLayout.vegetationSeed;
+  return hash2(
+    cx * 2.417 + salt * 53.9 + 17.1 + seed * 0.913,
+    cz * 2.417 - salt * 71.3 - 9.7 + seed * 1.371,
+  );
+}
+
+function vegetationNearStarterProp(x, z) {
+  for (let i = 0; i < STARTER_PICKUPS.length; i++) {
+    const p = STARTER_PICKUPS[i];
+    if (Math.hypot(p.x - x, p.z - z) < 1.05) return true;
+  }
+  return false;
+}
+
+function pushVegetationCard(cards, cx, cz, attempt, x, z, y, cell, depth) {
+  const spec = VEG_SPECS[cell];
+  const h = (salt) => vegCellHash(cx, cz, 200 + attempt * 31 + salt);
+  const flat = cell === VEG_CELLS.lilyPad || cell === VEG_CELLS.lilyFlower;
+  const scale = 0.82 + 0.36 * h(1);
+  const width = (spec.width[0] + (spec.width[1] - spec.width[0]) * h(2)) * scale;
+  const height = (spec.height[0] + (spec.height[1] - spec.height[0]) * h(3)) * scale;
+  const bend = spec.bend[0] + (spec.bend[1] - spec.bend[0]) * h(4);
+  const sway = spec.sway[0] + (spec.sway[1] - spec.sway[0]) * h(5);
+  const tint = h(6) * 2 - 1;
+
+  if (flat) {
+    const yaw = h(7) * Math.PI * 2;
+    const bx = x - Math.sin(yaw) * height * 0.5;
+    const bz = z - Math.cos(yaw) * height * 0.5;
+    cards.push(bx, WATER_LEVEL + 0.025, bz, width, height, yaw, Math.PI / 2, cell, 0, sway, tint);
+    return;
+  }
+
+  const yaw = h(7) * Math.PI * 2;
+  const lean = (h(8) - 0.5) * 0.18;
+  cards.push(x, y, z, width, height, yaw, lean, cell, bend, sway, tint);
+
+  // A second crossed card gives every clump volume from any viewing angle.
+  const yaw2 = yaw + 1.35 + h(9) * 0.55;
+  const thickness = 0.72 + 0.32 * h(10);
+  const tint2 = clamp(tint + (h(11) - 0.5) * 0.35, -1, 1);
+  cards.push(
+    x, y, z,
+    width * thickness, height * (0.86 + 0.16 * h(12)), yaw2, -lean,
+    cell, bend * 0.85, sway * 0.92, tint2,
+  );
+}
+
+function vegetationForCell(cx, cz) {
+  const key = `${cx}:${cz}`;
+  const cached = vegetationCellCache.get(key);
+  if (cached) return cached;
+
+  const cards = [];
+  const cellSize = VEG_CELL_SIZE;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const salt = attempt * 13;
+    const chance = attempt === 0 ? 0.74 : 0.36;
+    if (vegCellHash(cx, cz, salt + 1) > chance) continue;
+
+    const x = (cx + 0.1 + 0.8 * vegCellHash(cx, cz, salt + 2)) * cellSize;
+    const z = (cz + 0.1 + 0.8 * vegCellHash(cx, cz, salt + 3)) * cellSize;
+    const dist = Math.hypot(x, z);
+    // Leave the spawn clearing and starter props readable.
+    if (dist < 2.3) continue;
+    if (Math.abs(x) < 1.35 && z < 0 && z > -6.2) continue;
+    if (vegetationNearStarterProp(x, z)) continue;
+
+    const y = terrainHeight(x, z);
+    const depth = WATER_LEVEL - y;
+    if (depth > 0.95) continue;
+
+    const roll = vegCellHash(cx, cz, salt + 4);
+    const roll2 = vegCellHash(cx, cz, salt + 5);
+
+    if (depth > 0.16) {
+      // In the pond: lily pads float on the surface and reeds break the
+      // shallows, while open deep water stays clear.
+      if (depth < 0.82 && roll < 0.55) {
+        const cell = roll2 < 0.68 ? VEG_CELLS.lilyPad : VEG_CELLS.lilyFlower;
+        pushVegetationCard(cards, cx, cz, attempt, x, z, y, cell, depth);
+      } else if (depth < 0.46 && roll > 0.58 && roll < 0.9) {
+        pushVegetationCard(cards, cx, cz, attempt, x, z, y, VEG_CELLS.reeds, depth);
+      }
+      continue;
+    }
+
+    if (depth > -0.24) {
+      // Muddy waterline band: reeds and low rosettes hug the bank.
+      if (roll < 0.48) {
+        pushVegetationCard(cards, cx, cz, attempt, x, z, y, VEG_CELLS.reeds, depth);
+      } else if (roll < 0.66 && depth < -0.07) {
+        pushVegetationCard(cards, cx, cz, attempt, x, z, y, VEG_CELLS.herb, depth);
+      }
+      continue;
+    }
+
+    // Dry land: shaded groves grow ferns, sprays, berries and mushrooms; open
+    // meadow leans toward wildflowers, seed heads and leafy herbs.
+    const forest = sampleForestField(x, z);
+    const shade = smoothstepRange(0.36, 0.66, forest);
+    let cell = -1;
+    if (shade > 0.52) {
+      if (roll < 0.16) cell = VEG_CELLS.fern;
+      else if (roll < 0.28) cell = VEG_CELLS.sprayDeep;
+      else if (roll < 0.39) cell = VEG_CELLS.sprayOlive;
+      else if (roll < 0.48) cell = VEG_CELLS.berry;
+      else if (roll < 0.59) cell = VEG_CELLS.herb;
+      else if (roll < 0.71) cell = VEG_CELLS.seedHeads;
+      else if (roll < 0.83) cell = VEG_CELLS.fern;
+      else if (roll < 0.88) cell = VEG_CELLS.daisy;
+      else if (roll < 0.94) cell = VEG_CELLS.mushrooms;
+    } else {
+      if (roll < 0.08) cell = VEG_CELLS.fern;
+      else if (roll < 0.12) cell = VEG_CELLS.sprayOlive;
+      else if (roll < 0.15) cell = VEG_CELLS.berry;
+      else if (roll < 0.31) cell = VEG_CELLS.daisy;
+      else if (roll < 0.48) cell = VEG_CELLS.buttercup;
+      else if (roll < 0.57) cell = VEG_CELLS.fireweed;
+      else if (roll < 0.75) cell = VEG_CELLS.seedHeads;
+      else if (roll < 0.88) cell = VEG_CELLS.herb;
+    }
+    if (cell < 0) continue;
+    // A few extra meadow flowers make open sunlit grass feel alive.
+    if (cell === VEG_CELLS.daisy || cell === VEG_CELLS.buttercup || cell === VEG_CELLS.fireweed) {
+      if (roll2 < 0.18) continue;
+    }
+    pushVegetationCard(cards, cx, cz, attempt, x, z, y, cell, depth);
+  }
+
+  vegetationCellCache.set(key, cards);
+  return cards;
+}
+
+function ensureActiveVegetation(camX, camZ) {
+  const cx = Math.floor(camX / VEG_CELL_SIZE);
+  const cz = Math.floor(camZ / VEG_CELL_SIZE);
+  if (cx === activeVegCellX && cz === activeVegCellZ) return;
+  activeVegCellX = cx;
+  activeVegCellZ = cz;
+
+  const fadeEnd = currentPreset.vegFadeEnd;
+  const range = Math.ceil((fadeEnd + VEG_CELL_SIZE) / VEG_CELL_SIZE);
+  const maxDist = fadeEnd + VEG_CELL_SIZE;
+  const cards = [];
+  for (let gz = cz - range; gz <= cz + range; gz++) {
+    for (let gx = cx - range; gx <= cx + range; gx++) {
+      const centerDist = Math.hypot((gx + 0.5) * VEG_CELL_SIZE - camX, (gz + 0.5) * VEG_CELL_SIZE - camZ);
+      if (centerDist > maxDist + VEG_CELL_SIZE) continue;
+      const items = vegetationForCell(gx, gz);
+      for (let i = 0; i < items.length; i += 11) {
+        if (Math.hypot(items[i] - camX, items[i + 2] - camZ) > maxDist) continue;
+        for (let k = 0; k < 11; k++) cards.push(items[i + k]);
+      }
+    }
+  }
+  activeVegetation = cards;
+  vegInstancesDirty = true;
+}
+
+function createVegetationMesh(gl) {
+  // One shared curved card: two columns across, three rows root to tip.
+  const rows = 3;
+  const vertices = new Float32Array(rows * 2 * 2);
+  for (let r = 0; r < rows; r++) {
+    const v = r / (rows - 1);
+    vertices[r * 4 + 0] = 0;
+    vertices[r * 4 + 1] = v;
+    vertices[r * 4 + 2] = 1;
+    vertices[r * 4 + 3] = v;
+  }
+  const indices = new Uint16Array((rows - 1) * 6);
+  for (let r = 0; r < rows - 1; r++) {
+    const a = r * 2;
+    indices.set([a, a + 2, a + 1, a + 1, a + 2, a + 3], r * 6);
+  }
+
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+
+  const cardBuffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, cardBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+  const indexBuffer = gl.createBuffer();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+
+  // Instance: aBase vec3, aShape vec4, aMisc vec4 (11 floats).
+  const instanceStride = 11 * 4;
+  const instanceBuffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, instanceBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, instanceStride, gl.DYNAMIC_DRAW);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 3, gl.FLOAT, false, instanceStride, 0);
+  gl.vertexAttribDivisor(1, 1);
+  gl.enableVertexAttribArray(2);
+  gl.vertexAttribPointer(2, 4, gl.FLOAT, false, instanceStride, 12);
+  gl.vertexAttribDivisor(2, 1);
+  gl.enableVertexAttribArray(3);
+  gl.vertexAttribPointer(3, 4, gl.FLOAT, false, instanceStride, 28);
+  gl.vertexAttribDivisor(3, 1);
+  gl.bindVertexArray(null);
+
+  return { vao, indexCount: indices.length, instanceBuffer, instanceCount: 0 };
+}
+
+function uploadVegetationInstances(current) {
+  const { gl, vegMesh } = current;
+  const count = activeVegetation.length / 11;
+  gl.bindBuffer(gl.ARRAY_BUFFER, vegMesh.instanceBuffer);
+  if (count > 0) {
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(activeVegetation), gl.DYNAMIC_DRAW);
+  }
+  vegMesh.instanceCount = count;
+  vegInstancesDirty = false;
+}
+
+/* --------------------------------------------------------------------------
    Spruce forest scatter (deterministic, world-anchored cells)
    -------------------------------------------------------------------------- */
 
@@ -2218,6 +2996,9 @@ function treeForCell(cx, cz) {
   // A small clearing at the centre, and a clear first few steps ahead.
   if (dist < 7.0) return null;
   if (Math.abs(x) < 2.4 && z < 0 && z > -17) return null;
+  const y = terrainHeight(x, z);
+  // Keep trunks off the muddy banks and out of the ponds.
+  if (y < WATER_LEVEL + 0.24) return null;
 
   const f = TREE_FOREST;
   const grove = smoothstepRange(f.groveStart, f.groveEnd, sampleForestField(x, z));
@@ -2241,7 +3022,7 @@ function treeForCell(cx, cz) {
     id: `${cx}:${cz}`,
     x,
     z,
-    y: terrainHeight(x, z),
+    y,
     height,
     sapling,
     width: 0.86 + treeCellHash(cx, cz, 8) * 0.3,
@@ -2573,6 +3354,7 @@ function pickupForCell(cx, cz) {
   if (dist < 4.0) return null;
   if (pickupCellHash(cx, cz, 3) > 0.46) return null;
   if (pickupNearTree(x, z)) return null;
+  if (terrainHeight(x, z) < WATER_LEVEL + 0.12) return null;
 
   const forest = sampleForestField(x, z);
   const stickChance = 0.42 + 0.2 * smoothstepRange(0.34, 0.62, forest);
@@ -3193,6 +3975,699 @@ function createSpruceFoliageTexture(gl, aniso) {
   for (let i = 0; i < variants.length; i++) {
     drawSpray((i % 2) * CELL, Math.floor(i / 2) * CELL, variants[i]);
   }
+
+  const texture = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  if (aniso) {
+    const samples = anisotropySamples(gl, aniso);
+    gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, samples);
+  }
+  gl.bindTexture(gl.TEXTURE_2D, null);
+  return texture;
+}
+
+/* --------------------------------------------------------------------------
+   Undergrowth atlas — painted ferns, broadleaf sprays, berries, wildflowers,
+   reeds, lily pads and meadow seed heads on one 4 x 4 transparent canvas.
+   Each cell is drawn root-at-bottom so cards grow upward from their base.
+   -------------------------------------------------------------------------- */
+
+function createVegetationTexture(gl, aniso) {
+  const SIZE = 1024;
+  const CELL = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = SIZE;
+  canvas.height = SIZE;
+  const ctx = canvas.getContext('2d');
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  const leafShape = (x, y, len, width, angle, fill, vein) => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.bezierCurveTo(len * 0.24, -width, len * 0.72, -width * 0.92, len, 0);
+    ctx.bezierCurveTo(len * 0.72, width * 0.92, len * 0.24, width, 0, 0);
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+    if (vein) {
+      ctx.strokeStyle = vein;
+      ctx.lineWidth = Math.max(1, width * 0.09);
+      ctx.beginPath();
+      ctx.moveTo(len * 0.06, 0);
+      ctx.lineTo(len * 0.9, 0);
+      ctx.stroke();
+    }
+    ctx.restore();
+  };
+
+  const bladeShape = (x0, y0, cx, cy, x1, y1, width, fill) => {
+    ctx.beginPath();
+    ctx.moveTo(x0 - width * 0.5, y0);
+    ctx.quadraticCurveTo(cx - width * 0.45, cy, x1, y1);
+    ctx.quadraticCurveTo(cx + width * 0.55, cy, x0 + width * 0.5, y0);
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+  };
+
+  const beginCell = (index) => {
+    const ox = (index % 4) * CELL;
+    const oy = Math.floor(index / 4) * CELL;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(ox + 2, oy + 2, CELL - 4, CELL - 4);
+    ctx.clip();
+    ctx.translate(ox, oy);
+  };
+
+  // ---- 0: fern frond ----
+  const paintFern = () => {
+    beginCell(0);
+    const rng = mulberry32(0x1f3a);
+    const greens = ['#23411f', '#2d5124', '#39632a', '#477632', '#588a3b', '#6f9d49', '#82a957'];
+    const stemX = (t) => 128 + Math.sin(t * 3.1 + 0.5) * 11 + (t - 0.5) * 5;
+    const stemY = (t) => 248 - t * 234;
+    ctx.strokeStyle = '#435f2a';
+    for (let i = 0; i < 26; i++) {
+      const t0 = i / 26, t1 = (i + 1) / 26;
+      ctx.lineWidth = 5.2 - t0 * 3.2;
+      ctx.beginPath();
+      ctx.moveTo(stemX(t0), stemY(t0));
+      ctx.lineTo(stemX(t1), stemY(t1));
+      ctx.stroke();
+    }
+    const pairs = 16;
+    for (let i = 0; i < pairs; i++) {
+      const t = 0.06 + 0.86 * (i / (pairs - 1));
+      const env = Math.pow(Math.sin(Math.PI * Math.pow(t, 0.82)), 0.72);
+      const len = 13 + 88 * env;
+      for (const side of [-1, 1]) {
+        const sx = stemX(t);
+        const sy = stemY(t);
+        const ang = -Math.PI / 2 + side * (1.10 - 0.18 * t + (rng() - 0.5) * 0.12);
+        const ex = sx + Math.cos(ang) * len;
+        const ey = sy + Math.sin(ang) * len;
+        ctx.strokeStyle = '#456329';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+        const steps = Math.max(4, Math.round(len / 9.5));
+        for (let k = 1; k <= steps; k++) {
+          const u = k / steps;
+          const px = sx + (ex - sx) * u;
+          const py = sy + (ey - sy) * u;
+          const lLen = (6 + 9 * env) * (1 - 0.45 * u) + 2.5;
+          const lWid = 3.2 + 1.8 * env;
+          for (const lside of [-1, 1]) {
+            const la = ang + lside * (0.86 - 0.2 * u);
+            const col = greens[Math.min(greens.length - 1, Math.floor(rng() * 3) + (t > 0.45 ? 2 : 1))];
+            leafShape(px, py, lLen, lWid, la, col, null);
+          }
+        }
+      }
+    }
+    leafShape(stemX(0.94), stemY(0.94), 20, 5, -Math.PI / 2, '#6f9d49', null);
+    ctx.restore();
+  };
+
+  // ---- 1/2/3: broadleaf sprays (deep green, warm olive, berry shrub) ----
+  const paintSpray = (index, variant) => {
+    beginCell(index);
+    const rng = mulberry32(0x51 + variant * 977);
+    const palettes = {
+      1: ['#23411f', '#2d5124', '#38632a', '#467530', '#558637', '#699a45'],
+      2: ['#3a5520', '#486327', '#59742d', '#6b8434', '#7f953e', '#96a84d'],
+      3: ['#1f3d20', '#274b25', '#315a29', '#3c6a2e', '#4a7b34', '#5d8c3d'],
+    };
+    const pal = palettes[variant];
+    const phase = variant * 1.7 + 0.4;
+    const stemX = (t) => 128 + Math.sin(t * 2.5 + phase) * 12;
+    const stemY = (t) => 248 - t * 228;
+    ctx.strokeStyle = variant === 2 ? '#66522d' : '#4a3b24';
+    for (let i = 0; i < 18; i++) {
+      const t0 = i / 18, t1 = (i + 1) / 18;
+      ctx.lineWidth = 5.6 - t0 * 3.4;
+      ctx.beginPath();
+      ctx.moveTo(stemX(t0), stemY(t0));
+      ctx.lineTo(stemX(t1), stemY(t1));
+      ctx.stroke();
+    }
+    const pairs = variant === 3 ? 6 : 7;
+    const berrySpots = [];
+    for (let p = 0; p < pairs; p++) {
+      const t = 0.10 + 0.80 * (p / (pairs - 1));
+      const sx = stemX(t);
+      const sy = stemY(t);
+      for (const side of [-1, 1]) {
+        const ang = -Math.PI / 2 + side * (1.02 - 0.22 * t + (rng() - 0.5) * 0.16);
+        const len = (48 + 24 * rng()) * (1.12 - 0.38 * t);
+        const wid = len * (0.46 + 0.12 * rng());
+        const col = pal[Math.min(pal.length - 1, Math.floor(rng() * pal.length + 0.55))];
+        const vein = variant === 2 ? 'rgba(60,72,28,0.5)' : 'rgba(16,34,16,0.5)';
+        leafShape(sx + side * 2, sy, len, wid, ang, col, vein);
+        // Side veins on the larger leaves.
+        ctx.save();
+        ctx.translate(sx + side * 2, sy);
+        ctx.rotate(ang);
+        ctx.strokeStyle = vein;
+        ctx.lineWidth = 1.2;
+        for (const f of [0.32, 0.52, 0.72]) {
+          ctx.beginPath();
+          ctx.moveTo(len * f, 0);
+          ctx.lineTo(len * f + wid * 0.34, -wid * 0.42);
+          ctx.lineTo(len * f + wid * 0.18, -wid * 0.62);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(len * f, 0);
+          ctx.lineTo(len * f + wid * 0.34, wid * 0.42);
+          ctx.lineTo(len * f + wid * 0.18, wid * 0.62);
+          ctx.stroke();
+        }
+        ctx.restore();
+        if (variant === 3) berrySpots.push([sx + side * (12 + rng() * 14), sy + 6 + rng() * 12]);
+      }
+    }
+    leafShape(stemX(0.93), stemY(0.93), 46, 23, -Math.PI / 2, pal[4], variant === 2 ? 'rgba(40,52,18,0.5)' : 'rgba(14,30,14,0.5)');
+    if (variant === 3) {
+      for (const [bx, by] of berrySpots) {
+        const flip = rng() < 0.5 ? 1 : -1;
+        for (let b = 0; b < 2; b++) {
+          const cx = bx + flip * (b * 9 + rng() * 4);
+          const cy = by + b * 8 + rng() * 4;
+          ctx.fillStyle = '#7c1f1c';
+          ctx.beginPath();
+          ctx.arc(cx, cy, 6.4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#c33a2e';
+          ctx.beginPath();
+          ctx.arc(cx - 1.2, cy - 1.4, 4.6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = 'rgba(255,225,205,0.72)';
+          ctx.beginPath();
+          ctx.arc(cx - 2.2, cy - 2.4, 1.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+    ctx.restore();
+  };
+
+  const paintDaisyCluster = (index) => {
+    beginCell(index);
+    const rng = mulberry32(0x4d41);
+    const flowers = [
+      { x: 128, y: 66, r: 30, rot: 0.2 },
+      { x: 76, y: 108, r: 25, rot: 0.7 },
+      { x: 181, y: 102, r: 26, rot: -0.4 },
+      { x: 146, y: 148, r: 18, rot: 0.5 },
+    ];
+    const stems = [
+      { sx: 116, sy: 250, cx: 104, cy: 160, ex: flowers[0].x, ey: flowers[0].y },
+      { sx: 126, sy: 250, cx: 94, cy: 178, ex: flowers[1].x, ey: flowers[1].y },
+      { sx: 138, sy: 250, cx: 162, cy: 180, ex: flowers[2].x, ey: flowers[2].y },
+      { sx: 148, sy: 250, cx: 150, cy: 196, ex: flowers[3].x, ey: flowers[3].y },
+    ];
+    for (const s of stems) {
+      ctx.strokeStyle = '#4b6b30';
+      ctx.lineWidth = 4.2;
+      ctx.beginPath();
+      ctx.moveTo(s.sx, s.sy);
+      ctx.quadraticCurveTo(s.cx, s.cy, s.ex, s.ey);
+      ctx.stroke();
+      const midX = 0.25 * s.sx + 0.5 * s.cx + 0.25 * s.ex;
+      const midY = 0.25 * s.sy + 0.5 * s.cy + 0.25 * s.ey;
+      for (const side of [-1, 1]) {
+        const la = -Math.PI / 2 + side * (0.95 + rng() * 0.25);
+        leafShape(midX, midY, 28 + rng() * 12, 10, la, side < 0 ? '#3f672c' : '#4e7a34', 'rgba(18,38,16,0.4)');
+      }
+    }
+    for (const f of flowers) {
+      for (let k = 0; k < 2; k++) {
+        const start = f.rot + k * 0.3;
+        const count = 10;
+        for (let p = 0; p < count; p++) {
+          const a = start + (p / count) * Math.PI * 2;
+          ctx.save();
+          ctx.translate(f.x, f.y);
+          ctx.rotate(a);
+          const len = f.r * (0.86 + rng() * 0.24);
+          ctx.beginPath();
+          ctx.moveTo(f.r * 0.18, 0);
+          ctx.bezierCurveTo(len * 0.45, -f.r * 0.19, len * 0.8, -f.r * 0.16, len, 0);
+          ctx.bezierCurveTo(len * 0.8, f.r * 0.16, len * 0.45, f.r * 0.19, f.r * 0.18, 0);
+          ctx.closePath();
+          ctx.fillStyle = k === 0 ? (p % 2 ? '#f7f3e6' : '#ece7d5') : '#dcd6c4';
+          ctx.fill();
+          ctx.restore();
+        }
+        if (k === 1) {
+          ctx.fillStyle = '#e3ad32';
+          ctx.beginPath();
+          ctx.arc(f.x, f.y, f.r * 0.34, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#b97e1f';
+          for (let d = 0; d < 7; d++) {
+            const da = d * 0.9;
+            ctx.beginPath();
+            ctx.arc(f.x + Math.cos(da) * f.r * 0.16, f.y + Math.sin(da) * f.r * 0.16, 1.6, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+    }
+    ctx.restore();
+  };
+
+  const paintButtercupCluster = () => {
+    beginCell(5);
+    const rng = mulberry32(0xb077);
+    const flowers = [
+      { x: 126, y: 74, r: 26, rot: 0.3 },
+      { x: 72, y: 118, r: 22, rot: 0.9 },
+      { x: 184, y: 112, r: 23, rot: 0.1 },
+      { x: 132, y: 148, r: 17, rot: 0.6 },
+    ];
+    const stems = [
+      { sx: 118, sy: 250, cx: 104, cy: 162, ex: flowers[0].x, ey: flowers[0].y },
+      { sx: 128, sy: 250, cx: 90, cy: 182, ex: flowers[1].x, ey: flowers[1].y },
+      { sx: 138, sy: 250, cx: 166, cy: 184, ex: flowers[2].x, ey: flowers[2].y },
+      { sx: 144, sy: 250, cx: 146, cy: 198, ex: flowers[3].x, ey: flowers[3].y },
+    ];
+    for (const s of stems) {
+      ctx.strokeStyle = '#4a702e';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(s.sx, s.sy);
+      ctx.quadraticCurveTo(s.cx, s.cy, s.ex, s.ey);
+      ctx.stroke();
+      const midX = 0.25 * s.sx + 0.5 * s.cx + 0.25 * s.ex;
+      const midY = 0.25 * s.sy + 0.5 * s.cy + 0.25 * s.ey;
+      for (const side of [-1, 1]) {
+        ctx.save();
+        ctx.translate(midX, midY);
+        ctx.rotate(-Math.PI / 2 + side * (0.7 + rng() * 0.3));
+        // Three-lobed buttercup leaf.
+        for (const la of [-0.52, 0, 0.52]) {
+          ctx.save();
+          ctx.rotate(la);
+          leafShape(0, 0, 28 + rng() * 8, 9.5, 0, side < 0 ? '#3d672b' : '#4c7b35', 'rgba(18,38,16,0.36)');
+          ctx.restore();
+        }
+        ctx.restore();
+      }
+    }
+    for (const f of flowers) {
+      const petals = 6;
+      for (let k = 0; k < 2; k++) {
+        const start = f.rot + k * 0.28;
+        for (let p = 0; p < petals; p++) {
+          const a = start + (p / petals) * Math.PI * 2;
+          ctx.save();
+          ctx.translate(f.x, f.y);
+          ctx.rotate(a);
+          ctx.beginPath();
+          ctx.ellipse(f.r * 0.66, 0, f.r * 0.46, f.r * 0.38, 0, 0, Math.PI * 2);
+          ctx.fillStyle = k === 0 ? (p % 2 ? '#f8cf3e' : '#efbf28') : '#e3ac1c';
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+      ctx.fillStyle = '#b1771f';
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, f.r * 0.25, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#e8c05c';
+      ctx.beginPath();
+      ctx.arc(f.x - 1.4, f.y - 1.6, f.r * 0.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  };
+
+  const paintFireweedCluster = () => {
+    beginCell(6);
+    const rng = mulberry32(0xf1e7);
+    const pinks = ['#d24a88', '#e27aa8', '#b63a75', '#ee9fc3', '#f3b8d3'];
+    const stems = [
+      { sx: 110, sy: 250, cx: 100, cy: 128, ex: 112, ey: 24 },
+      { sx: 136, sy: 250, cx: 136, cy: 140, ex: 146, ey: 42 },
+      { sx: 152, sy: 250, cx: 178, cy: 150, ex: 186, ey: 70 },
+    ];
+    for (const s of stems) {
+      ctx.strokeStyle = '#456330';
+      ctx.lineWidth = 4.4;
+      ctx.beginPath();
+      ctx.moveTo(s.sx, s.sy);
+      ctx.quadraticCurveTo(s.cx, s.cy, s.ex, s.ey);
+      ctx.stroke();
+      // Narrow alternate leaves on the lower stem.
+      for (let i = 0; i < 7; i++) {
+        const t = 0.12 + i * 0.1;
+        const it = 1 - t;
+        const x = it * it * s.sx + 2 * it * t * s.cx + t * t * s.ex;
+        const y = it * it * s.sy + 2 * it * t * s.cy + t * t * s.ey;
+        const side = i % 2 ? 1 : -1;
+        leafShape(x, y, 34 + rng() * 12, 8.5, -Math.PI / 2 + side * 0.95, i % 3 ? '#446b30' : '#567a37', 'rgba(20,40,16,0.35)');
+      }
+      // Blossom spikes down the upper stem.
+      for (let i = 0; i < 16; i++) {
+        const t = 0.42 + (i / 15) * 0.58;
+        const it = 1 - t;
+        const x = it * it * s.sx + 2 * it * t * s.cx + t * t * s.ex;
+        const y = it * it * s.sy + 2 * it * t * s.cy + t * t * s.ey;
+        const spread = 13 * (1 - 0.35 * t);
+        for (const side of [-1, 1]) {
+          const bx = x + side * (rng() * spread);
+          const by = y + (rng() - 0.5) * 9;
+          ctx.fillStyle = pinks[Math.floor(rng() * pinks.length)];
+          ctx.beginPath();
+          ctx.ellipse(bx, by, 6.5 + rng() * 3, 4.2 + rng() * 2, side * 0.5, 0, Math.PI * 2);
+          ctx.fill();
+          if (i > 9) {
+            ctx.fillStyle = pinks[Math.floor(rng() * 3)];
+            ctx.beginPath();
+            ctx.arc(bx + side * 3, by - 3, 2.4 + rng() * 1.4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+      leafShape(s.ex, s.ey, 24, 7, -Math.PI / 2, '#6a9447', null);
+    }
+    ctx.restore();
+  };
+
+  const paintReeds = () => {
+    beginCell(7);
+    const rng = mulberry32(0x7eed);
+    const bladeCols = ['#3f5b2a', '#4d6a30', '#5f7838', '#718544', '#889155', '#9d9c62'];
+    for (let i = 0; i < 7; i++) {
+      const baseX = 92 + i * 13 + (rng() - 0.5) * 8;
+      const lean = (rng() - 0.5) * 95;
+      const tipX = baseX + lean;
+      const tipY = 22 + rng() * 55;
+      const col = bladeCols[i % bladeCols.length];
+      bladeShape(baseX, 250, baseX + lean * 0.35, 130, tipX, tipY, 11 + rng() * 7, col);
+      ctx.strokeStyle = 'rgba(20,38,18,0.35)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(baseX, 246);
+      ctx.quadraticCurveTo(baseX + lean * 0.35, 130, tipX, tipY + 4);
+      ctx.stroke();
+    }
+    for (let s = 0; s < 3; s++) {
+      const x0 = 108 + s * 30;
+      const x1 = x0 + (rng() - 0.5) * 18;
+      const topY = 30 + s * 9;
+      const hy = 60 + s * 14;
+      ctx.strokeStyle = '#5e6b39';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(x0, 250);
+      ctx.lineTo(x1, topY);
+      ctx.stroke();
+      ctx.fillStyle = '#50351f';
+      ctx.beginPath();
+      ctx.ellipse(x1, hy, 8.5, 25, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#6d4a2c';
+      ctx.beginPath();
+      ctx.ellipse(x1 - 2.4, hy - 2, 3.6, 22, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#7a7446';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(x1, hy - 25);
+      ctx.lineTo(x1, topY - 6);
+      ctx.stroke();
+    }
+    ctx.restore();
+  };
+
+  const paintLilyPad = (cx, cy, r, notch, light, mid, dark, veins, droplets) => {
+    ctx.save();
+    ctx.translate(cx, cy);
+    const start = notch + 0.17;
+    const end = notch + Math.PI * 2 - 0.17;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(Math.cos(start) * r, Math.sin(start) * r);
+    ctx.arc(0, 0, r, start, end, false);
+    ctx.closePath();
+    const grad = ctx.createRadialGradient(-r * 0.25, -r * 0.3, r * 0.08, 0, 0, r);
+    grad.addColorStop(0, light);
+    grad.addColorStop(0.58, mid);
+    grad.addColorStop(1, dark);
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(18,40,24,0.42)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(205,228,164,0.32)';
+    ctx.lineWidth = 1.7;
+    for (let k = 0; k < veins; k++) {
+      const a = (k / veins) * Math.PI * 2 + 0.25;
+      let da = Math.atan2(Math.sin(a - notch), Math.cos(a - notch));
+      if (Math.abs(da) < 0.3) continue;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * r * 0.12, Math.sin(a) * r * 0.12);
+      ctx.lineTo(Math.cos(a) * r * 0.88, Math.sin(a) * r * 0.88);
+      ctx.stroke();
+      for (const side of [-0.32, 0.32]) {
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * r * 0.46, Math.sin(a) * r * 0.46);
+        ctx.lineTo(Math.cos(a + side) * r * 0.74, Math.sin(a + side) * r * 0.74);
+        ctx.stroke();
+      }
+    }
+    for (const [dx, dy, dr] of droplets) {
+      ctx.fillStyle = 'rgba(225,242,226,0.5)';
+      ctx.beginPath();
+      ctx.arc(dx * r, dy * r, dr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  };
+
+  const paintLilyPads = () => {
+    beginCell(8);
+    paintLilyPad(128, 130, 108, -0.65, '#6d9a55', '#4a7a44', '#2c5233', 16, [[-0.35, -0.28, 4.5], [0.18, 0.36, 3.2]]);
+    ctx.restore();
+
+    beginCell(9);
+    paintLilyPad(100, 156, 88, 2.25, '#6d9a55', '#497843', '#2b4f31', 14, [[-0.35, 0.2, 3.6]]);
+    // Water lily blossom lying on the pad's edge.
+    const fx = 168, fy = 96;
+    for (let ring = 0; ring < 2; ring++) {
+      const count = ring === 0 ? 10 : 7;
+      const len = ring === 0 ? 44 : 30;
+      const wid = ring === 0 ? 15 : 12;
+      for (let p = 0; p < count; p++) {
+        const a = (p / count) * Math.PI * 2 + ring * 0.35;
+        const col = ring === 0
+          ? (p % 2 ? '#f5e4ea' : '#f0d0dd')
+          : (p % 2 ? '#fbf3f5' : '#f7dbe6');
+        leafShape(fx, fy, len, wid, a, col, 'rgba(200,130,158,0.35)');
+      }
+    }
+    ctx.fillStyle = '#e9b737';
+    ctx.beginPath();
+    ctx.arc(fx, fy, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#c28e22';
+    for (let d = 0; d < 7; d++) {
+      const a = d * 0.9;
+      ctx.beginPath();
+      ctx.arc(fx + Math.cos(a) * 5, fy + Math.sin(a) * 5, 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  };
+
+  const paintSeedHeads = () => {
+    beginCell(10);
+    const rng = mulberry32(0x5eed);
+    const seeds = ['#b99a57', '#cbb170', '#a38446', '#d6c184'];
+    for (let i = 0; i < 6; i++) {
+      const sx = 108 + i * 8 + (rng() - 0.5) * 12;
+      const lean = (i - 2.5) * 17 + (rng() - 0.5) * 18;
+      const ex = sx + lean;
+      const ey = 34 + rng() * 58;
+      const cx = sx + lean * 0.3;
+      const cy = 150;
+      ctx.strokeStyle = i % 2 ? '#6b7a3d' : '#7e8846';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(sx, 250);
+      ctx.quadraticCurveTo(cx, cy, ex, ey);
+      ctx.stroke();
+      for (let l = 0; l < 2; l++) {
+        const t = 0.28 + l * 0.22;
+        const it = 1 - t;
+        const lx = it * it * sx + 2 * it * t * cx + t * t * ex;
+        const ly = it * it * 250 + 2 * it * t * cy + t * t * ey;
+        const side = l ? 1 : -1;
+        leafShape(lx, ly, 38 + rng() * 12, 7.5, -Math.PI / 2 + side * 0.72, '#667e3d', null);
+      }
+      const ang = Math.atan2(ey - cy, ex - cx);
+      ctx.save();
+      ctx.translate(ex, ey);
+      ctx.rotate(ang);
+      const headLen = 30 + rng() * 14;
+      ctx.fillStyle = seeds[Math.floor(rng() * seeds.length)];
+      ctx.beginPath();
+      ctx.ellipse(headLen * 0.42, 0, headLen * 0.62, 7.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(90,72,34,0.55)';
+      ctx.lineWidth = 1.1;
+      for (let b = 0; b < 9; b++) {
+        const bx = headLen * (0.12 + b * 0.085);
+        ctx.beginPath();
+        ctx.moveTo(bx, -5);
+        ctx.lineTo(bx + 4, -11);
+        ctx.moveTo(bx, 5);
+        ctx.lineTo(bx + 4, 11);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    ctx.restore();
+  };
+
+  // ---- 11: leafy meadow herb (stems of opposite, pointed serrated leaves) ----
+  const paintHerb = () => {
+    beginCell(11);
+    const rng = mulberry32(0x205e);
+    const greens = ['#2c4d22', '#375e28', '#44702f', '#528237', '#639343', '#76a14f'];
+    const stems = [
+      { sx: 118, sy: 250, cx: 98, cy: 150, ex: 82, ey: 88 },
+      { sx: 128, sy: 250, cx: 126, cy: 140, ex: 122, ey: 46 },
+      { sx: 138, sy: 250, cx: 156, cy: 148, ex: 176, ey: 78 },
+      { sx: 124, sy: 250, cx: 142, cy: 170, ex: 152, ey: 118 },
+    ];
+    for (const s of stems) {
+      ctx.strokeStyle = '#48642f';
+      ctx.lineWidth = 4.2;
+      ctx.beginPath();
+      ctx.moveTo(s.sx, s.sy);
+      ctx.quadraticCurveTo(s.cx, s.cy, s.ex, s.ey);
+      ctx.stroke();
+      const pairs = 6;
+      for (let p = 0; p < pairs; p++) {
+        const t = 0.16 + 0.74 * (p / (pairs - 1));
+        const it = 1 - t;
+        const x = it * it * s.sx + 2 * it * t * s.cx + t * t * s.ex;
+        const y = it * it * s.sy + 2 * it * t * s.cy + t * t * s.ey;
+        const along = Math.atan2(
+          2 * it * (s.cy - s.sy) + 2 * t * (s.ey - s.cy),
+          2 * it * (s.cx - s.sx) + 2 * t * (s.ex - s.cx),
+        );
+        const len = (46 + 16 * rng()) * (1.06 - 0.34 * t);
+        const wid = len * (0.25 + 0.06 * rng());
+        for (const side of [-1, 1]) {
+          const a = along + side * (0.92 + 0.12 * rng());
+          const col = greens[Math.min(greens.length - 1, Math.floor(rng() * 3) + (side > 0 ? 1 : 2))];
+          leafShape(x, y, len, wid, a, col, 'rgba(16,34,14,0.42)');
+        }
+      }
+      // Pale bud cluster at the stem tip.
+      for (let k = 0; k < 5; k++) {
+        const bx = s.ex + (rng() - 0.5) * 18;
+        const by = s.ey - 4 + (rng() - 0.5) * 16;
+        ctx.fillStyle = k % 2 ? '#d9d8ad' : '#b9bd86';
+        ctx.beginPath();
+        ctx.arc(bx, by, 3.2 + rng() * 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  };
+
+  // ---- 12: woodland mushroom cluster ----
+  const paintMushrooms = () => {
+    beginCell(12);
+    const rng = mulberry32(0x3a5c);
+    const shrooms = [
+      { x: 102, base: 248, h: 112, r: 46, stem: 13, lean: -12 },
+      { x: 156, base: 248, h: 78, r: 34, stem: 10, lean: 14 },
+      { x: 78, base: 248, h: 58, r: 25, stem: 8, lean: -6 },
+      { x: 184, base: 248, h: 48, r: 21, stem: 7, lean: 8 },
+    ];
+    for (const m of shrooms) {
+      const capX = m.x + m.lean;
+      const capY = m.base - m.h;
+      // Tapered cream stem with a soft shadow side.
+      ctx.fillStyle = '#d8c9a4';
+      ctx.beginPath();
+      ctx.moveTo(m.x - m.stem, m.base);
+      ctx.quadraticCurveTo(m.x - m.stem * 0.55 + m.lean * 0.4, m.base - m.h * 0.55, capX - m.stem * 0.72, capY + 5);
+      ctx.lineTo(capX + m.stem * 0.72, capY + 5);
+      ctx.quadraticCurveTo(m.x + m.stem * 0.55 + m.lean * 0.4, m.base - m.h * 0.55, m.x + m.stem, m.base);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = 'rgba(126,100,66,0.38)';
+      ctx.beginPath();
+      ctx.ellipse(m.x + m.stem * 0.35, m.base - m.h * 0.42, m.stem * 0.34, m.h * 0.33, -0.08, 0, Math.PI * 2);
+      ctx.fill();
+      // Gills peeking under the cap rim.
+      ctx.fillStyle = '#b79c76';
+      ctx.beginPath();
+      ctx.ellipse(capX, capY + 7, m.r * 0.86, m.r * 0.22, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Domed broadleaf cap with a lighter crown.
+      const grad = ctx.createRadialGradient(capX - m.r * 0.28, capY - m.r * 0.36, m.r * 0.12, capX, capY, m.r * 1.05);
+      grad.addColorStop(0, '#c27b45');
+      grad.addColorStop(0.55, '#985a30');
+      grad.addColorStop(1, '#5f3a22');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(capX - m.r, capY + 6);
+      ctx.bezierCurveTo(capX - m.r, capY - m.r * 0.86, capX + m.r, capY - m.r * 0.86, capX + m.r, capY + 6);
+      ctx.bezierCurveTo(capX + m.r * 0.5, capY + m.r * 0.22, capX - m.r * 0.5, capY + m.r * 0.22, capX - m.r, capY + 6);
+      ctx.closePath();
+      ctx.fill();
+      for (let k = 0; k < 5; k++) {
+        const sx = capX + (rng() - 0.5) * m.r * 1.3;
+        const sy = capY - rng() * m.r * 0.5;
+        ctx.fillStyle = 'rgba(235,208,162,0.42)';
+        ctx.beginPath();
+        ctx.arc(sx, sy, 1.8 + rng() * 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    // A few grass blades and moss tufts at the base.
+    for (let i = 0; i < 7; i++) {
+      const bx = 64 + i * 22 + (rng() - 0.5) * 12;
+      const lean = (rng() - 0.5) * 26;
+      bladeShape(bx, 250, bx + lean * 0.4, 222, bx + lean, 196 + rng() * 16, 7, i % 2 ? '#4c6b31' : '#5f7e3a');
+    }
+    ctx.restore();
+  };
+
+  paintFern();
+  paintSpray(1, 1);
+  paintSpray(2, 2);
+  paintSpray(3, 3);
+  paintDaisyCluster(4);
+  paintButtercupCluster();
+  paintFireweedCluster();
+  paintReeds();
+  paintLilyPads();
+  paintSeedHeads();
+  paintHerb();
+  paintMushrooms();
 
   const texture = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -4201,7 +5676,7 @@ function pushHeldItem(out, rig, itemId, grip, fore, time, swing = null) {
 
 function buildBodyInstances(pose, tanHalfFov, aspect, now) {
   const c = Math.cos(pose.yaw), s = Math.sin(pose.yaw);
-  const rootY = terrainHeight(player.x, player.z) + player.jumpY;
+  const rootY = walkSurfaceY(player.x, player.z) + player.jumpY;
   const rig = {
     c, s,
     ox: player.x,
@@ -4516,6 +5991,65 @@ function createGroundMesh(gl, program) {
   return { vao, indexCount: indices.length };
 }
 
+// Camera-centred water table: finer rings near the walker for smooth banks,
+// coarser rings far out where haze swallows the surface.
+function createWaterMesh(gl, program) {
+  const positive = [];
+  const rings = [
+    { cells: 12, step: 1.2 },
+    { cells: 10, step: 3.2 },
+    { cells: 12, step: 8.5 },
+  ];
+  let distance = 0;
+  for (const ring of rings) {
+    for (let i = 0; i < ring.cells; i++) {
+      distance += ring.step;
+      positive.push(distance);
+    }
+  }
+  const coords = [];
+  for (let i = positive.length - 1; i >= 0; i--) coords.push(-positive[i]);
+  coords.push(0);
+  for (const value of positive) coords.push(value);
+
+  const n = coords.length;
+  const vertices = new Float32Array(n * n * 2);
+  for (let iz = 0; iz < n; iz++) {
+    for (let ix = 0; ix < n; ix++) {
+      const o = (iz * n + ix) * 2;
+      vertices[o] = coords[ix];
+      vertices[o + 1] = coords[iz];
+    }
+  }
+  const indices = new Uint16Array((n - 1) * (n - 1) * 6);
+  let k = 0;
+  for (let iz = 0; iz < n - 1; iz++) {
+    for (let ix = 0; ix < n - 1; ix++) {
+      const a = iz * n + ix;
+      const b = a + 1;
+      const c = a + n;
+      const d = c + 1;
+      indices[k++] = a; indices[k++] = c; indices[k++] = b;
+      indices[k++] = b; indices[k++] = c; indices[k++] = d;
+    }
+  }
+
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  const vbo = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+  const aOffset = gl.getAttribLocation(program, 'aOffset');
+  gl.enableVertexAttribArray(aOffset);
+  gl.vertexAttribPointer(aOffset, 2, gl.FLOAT, false, 0, 0);
+  const ibo = gl.createBuffer();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+  gl.bindVertexArray(null);
+
+  return { vao, indexCount: indices.length };
+}
+
 function createPostColorTarget(gl, width, height, depth) {
   const texture = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -4597,9 +6131,15 @@ function createRenderer() {
   });
   if (!gl) throw new Error('WebGL 2 is not available.');
 
+  const waterTerrainUniforms = [
+    'uWaterOffset', 'uWaterPhase', 'uStarterPond', 'uWaterLevel', 'uWaterDepth',
+  ];
+
   const skyProgram = createProgram(gl, SKY_VERTEX_SHADER, SKY_FRAGMENT_SHADER);
   const groundProgram = createProgram(gl, GROUND_VERTEX_SHADER, GROUND_FRAGMENT_SHADER);
   const grassProgram = createProgram(gl, GRASS_VERTEX_SHADER, GRASS_FRAGMENT_SHADER);
+  const waterProgram = createProgram(gl, WATER_VERTEX_SHADER, WATER_FRAGMENT_SHADER);
+  const vegProgram = createProgram(gl, VEG_VERTEX_SHADER, VEG_FRAGMENT_SHADER);
   const treeProgram = createProgram(gl, TREE_VERTEX_SHADER, TREE_FRAGMENT_SHADER);
   const bodyProgram = createProgram(gl, BODY_VERTEX_SHADER, BODY_FRAGMENT_SHADER);
   const lightProgram = createProgram(gl, POST_VERTEX_SHADER, LIGHT_FRAGMENT_SHADER);
@@ -4613,13 +6153,24 @@ function createRenderer() {
   const groundUniforms = getUniforms(gl, groundProgram, [
     'uViewProj', 'uCamPos', 'uLightDir', 'uFlatLight', 'uSunHorizon',
     'uHorizonCol', 'uGlowTint', 'uGround', 'uTile', 'uLodBias', 'uFogDensity', 'uFogPower',
-    'uGrassMacroOffset', 'uGrassMidOffset',
+    'uGrassMacroOffset', 'uGrassMidOffset', 'uTime', ...waterTerrainUniforms,
   ]);
   const grassUniforms = getUniforms(gl, grassProgram, [
     'uViewProj', 'uCamPos', 'uSunHorizon', 'uTime', 'uPeriod',
     'uFadeStart', 'uFadeEnd', 'uWind', 'uWindDir',
     'uFogDensity', 'uFogPower', 'uHorizonCol', 'uGlowTint', 'uSceneLight',
-    'uLightDir', 'uKeyColor',
+    'uLightDir', 'uKeyColor', ...waterTerrainUniforms,
+  ]);
+  const waterUniforms = getUniforms(gl, waterProgram, [
+    'uViewProj', 'uCamPos', 'uTime', 'uWind', 'uFadeStart', 'uFadeEnd',
+    'uFogDensity', 'uFogPower', 'uHorizonCol', 'uGlowTint', 'uSunHorizon',
+    'uLightDir', 'uKeyColor', 'uAmbientColor', 'uSceneLight', 'uZenithCol', 'uRipple',
+    ...waterTerrainUniforms,
+  ]);
+  const vegUniforms = getUniforms(gl, vegProgram, [
+    'uViewProj', 'uCamPos', 'uSunHorizon', 'uTime', 'uWind', 'uWindDir',
+    'uFadeStart', 'uFadeEnd', 'uFogDensity', 'uFogPower', 'uHorizonCol', 'uGlowTint',
+    'uAtlas', 'uLightDir', 'uKeyColor', 'uAmbientColor',
   ]);
   const treeUniforms = getUniforms(gl, treeProgram, [
     'uViewProj', 'uCamPos', 'uLightDir', 'uKeyColor', 'uAmbientColor', 'uSunHorizon',
@@ -4650,10 +6201,12 @@ function createRenderer() {
   gl.bindVertexArray(null);
 
   const groundMesh = createGroundMesh(gl, groundProgram);
+  const waterMesh = createWaterMesh(gl, waterProgram);
   const grassLayers = GRASS_LAYERS.map((layer, index) => ({
     layer,
     mesh: createGrassMesh(gl, layer, worldGrassSeeds[index]),
   }));
+  const vegMesh = createVegetationMesh(gl);
   const treeMesh = createTreeMesh(gl);
   const bodyMesh = createBodyMesh(gl);
   const pickupMesh = createBodyMesh(gl);
@@ -4666,28 +6219,43 @@ function createRenderer() {
   const maxAniso = aniso ? (gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 1) : 1;
   const groundTexture = createGroundTexture(gl, aniso);
   const treeFoliageTexture = createSpruceFoliageTexture(gl, aniso);
+  const vegetationTexture = createVegetationTexture(gl, aniso);
   // Without anisotropic filtering a negative LOD bias keeps the mid-ground crisp.
   const lodBias = aniso ? 0 : -0.65;
 
   return {
-    gl, skyProgram, groundProgram, grassProgram, treeProgram, bodyProgram,
+    gl, skyProgram, groundProgram, grassProgram, waterProgram, vegProgram, treeProgram, bodyProgram,
     lightProgram, postProgram,
-    skyUniforms, groundUniforms, grassUniforms, treeUniforms, bodyUniforms,
+    skyUniforms, groundUniforms, grassUniforms, waterUniforms, vegUniforms, treeUniforms, bodyUniforms,
     lightUniforms, postUniforms, postVao,
-    skyVao, groundMesh, grassLayers, treeMesh, bodyMesh, pickupMesh, groundTexture, treeFoliageTexture, lodBias,
+    skyVao, groundMesh, waterMesh, grassLayers, vegMesh, treeMesh, bodyMesh, pickupMesh,
+    groundTexture, treeFoliageTexture, vegetationTexture, lodBias,
     postEnabled: true, sceneTarget: null, lightTarget: null,
     software, aniso, maxAniso,
   };
 }
 
+function setWaterTerrainUniforms(gl, uniforms) {
+  const offset = worldLayout.waterOffset;
+  const phase = worldLayout.waterPhase;
+  const pond = worldLayout.starterPond;
+  gl.uniform2f(uniforms.uWaterOffset, offset[0], offset[1]);
+  gl.uniform3f(uniforms.uWaterPhase, phase[0], phase[1], phase[2]);
+  gl.uniform4f(uniforms.uStarterPond, pond[0], pond[1], pond[2], pond[2] > 0.5 ? 1 : 0);
+  gl.uniform1f(uniforms.uWaterLevel, WATER_LEVEL);
+  gl.uniform1f(uniforms.uWaterDepth, WATER_BASIN_DEPTH);
+}
+
 function applyQualityToRenderer() {
   if (!renderer) return;
-  const { gl, aniso, groundTexture, treeFoliageTexture } = renderer;
+  const { gl, aniso, groundTexture, treeFoliageTexture, vegetationTexture } = renderer;
   const samples = anisotropySamples(gl, aniso);
   if (aniso) {
     gl.bindTexture(gl.TEXTURE_2D, groundTexture);
     gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, samples);
     gl.bindTexture(gl.TEXTURE_2D, treeFoliageTexture);
+    gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, samples);
+    gl.bindTexture(gl.TEXTURE_2D, vegetationTexture);
     gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, samples);
   }
   renderer.lodBias = samples > 1 ? 0 : -0.65;
@@ -4696,6 +6264,9 @@ function applyQualityToRenderer() {
   activeTreeCellX = NaN;
   activeTreeCellZ = NaN;
   treeInstancesDirty = true;
+  activeVegCellX = NaN;
+  activeVegCellZ = NaN;
+  vegInstancesDirty = true;
 }
 
 function applySettings() {
@@ -4759,6 +6330,9 @@ const player = {
   staminaDelay: 0,
   exhausted: false,
 };
+
+// Ripple source on the water surface, fed by the wading walker each frame.
+const waterRipple = { x: 0, z: 0, strength: 0 };
 
 let walked = 0;
 let playTime = 0;
@@ -5090,6 +6664,7 @@ function applyWorldLayout(seed) {
   worldGrassSeeds = worldLayout.grassSeeds.slice();
 
   resetTreeDamage();
+  resetVegetation();
   rebuildGrassLayers();
   resetPickups();
   updateWorldLabels();
@@ -5118,6 +6693,7 @@ function resetWalk() {
   player.stamina = MAX_STAMINA;
   player.staminaDelay = 0;
   player.exhausted = false;
+  waterRipple.strength = 0;
 
   walked = 0;
   playTime = 0;
@@ -5674,6 +7250,9 @@ function update(dt) {
   let maxSpeed = WALK_SPEED;
   if (isTouchMode && inputLength > 0.001) maxSpeed = TOUCH_SPEED;
   if (sprinting) maxSpeed = RUN_SPEED;
+  // Wading drags on the legs; deep water slows the walker to a float.
+  const wadeDrag = smoothstepRange(0.02, 0.85, Math.max(0, waterDepthAt(player.x, player.z)));
+  maxSpeed *= 1 - 0.42 * wadeDrag;
 
   if (sprinting && player.grounded) {
     player.stamina = Math.max(0, player.stamina - STAMINA_SPRINT_DRAIN * dt);
@@ -5715,6 +7294,18 @@ function update(dt) {
 
   const speed = Math.hypot(player.vx, player.vz);
   walked += speed * dt;
+
+  // ---- Water: wading slows the stride and sends rings across the surface ----
+  const wadeDepth = Math.max(0, waterDepthAt(player.x, player.z));
+  if (wadeDepth > 0.02) {
+    waterRipple.x = player.x;
+    waterRipple.z = player.z;
+  }
+  const rippleTarget = wadeDepth > 0.06 && player.grounded
+    ? clamp(wadeDepth * 1.1, 0.18, 1.0) * clamp(speed / WALK_SPEED, 0, 1.25)
+    : 0;
+  waterRipple.strength += (rippleTarget - waterRipple.strength) * (1 - Math.exp(-7 * dt));
+  if (waterRipple.strength < 0.001) waterRipple.strength = 0;
 
   // ---- Jump ----
   jumpBuffer = Math.max(0, jumpBuffer - dt);
@@ -5774,7 +7365,7 @@ function getCameraPose(now) {
     const tilt = reduceMotion ? 0 : Math.sin(t * 0.09 + 0.8) * 0.006;
     return {
       x: 0,
-      y: terrainHeight(0, 0) + EYE_HEIGHT,
+      y: walkSurfaceY(0, 0) + EYE_HEIGHT,
       z: 0,
       yaw: drift,
       pitch: START_PITCH + tilt,
@@ -5791,7 +7382,7 @@ function getCameraPose(now) {
 
   return {
     x: player.x + cosYaw * bobLateral,
-    y: terrainHeight(player.x, player.z) + EYE_HEIGHT + player.jumpY + bobVertical,
+    y: walkSurfaceY(player.x, player.z) + EYE_HEIGHT + player.jumpY + bobVertical,
     z: player.z + sinYaw * bobLateral,
     yaw: player.yaw,
     pitch: player.pitch,
@@ -5848,10 +7439,11 @@ function render(now) {
   if (!renderer || contextLost) return;
 
   const {
-    gl, skyProgram, groundProgram, grassProgram, treeProgram, bodyProgram,
-    skyUniforms, groundUniforms, grassUniforms, treeUniforms, bodyUniforms,
+    gl, skyProgram, groundProgram, grassProgram, waterProgram, vegProgram, treeProgram, bodyProgram,
+    skyUniforms, groundUniforms, grassUniforms, waterUniforms, vegUniforms, treeUniforms, bodyUniforms,
     lightUniforms, postUniforms,
-    skyVao, groundMesh, grassLayers, treeMesh, bodyMesh, pickupMesh, groundTexture, treeFoliageTexture, lodBias,
+    skyVao, groundMesh, waterMesh, grassLayers, vegMesh, treeMesh, bodyMesh, pickupMesh,
+    groundTexture, treeFoliageTexture, vegetationTexture, lodBias,
   } = renderer;
   const pose = getCameraPose(now);
 
@@ -5960,6 +7552,8 @@ function render(now) {
   gl.uniform1f(groundUniforms.uFogPower, FOG_POWER);
   gl.uniform2f(groundUniforms.uGrassMacroOffset, GRASS_FIELD.macroOffset[0], GRASS_FIELD.macroOffset[1]);
   gl.uniform2f(groundUniforms.uGrassMidOffset, GRASS_FIELD.midOffset[0], GRASS_FIELD.midOffset[1]);
+  gl.uniform1f(groundUniforms.uTime, animTime);
+  setWaterTerrainUniforms(gl, groundUniforms);
 
   gl.drawElements(gl.TRIANGLES, groundMesh.indexCount, gl.UNSIGNED_SHORT, 0);
 
@@ -6014,34 +7608,9 @@ function render(now) {
     gl.drawElementsInstanced(gl.TRIANGLES, pickupMesh.indexCount, gl.UNSIGNED_SHORT, 0, pickupMesh.instanceCount);
   }
 
-  // ---- Pass 4: instanced grass tufts rooted in the ground ----
-  gl.useProgram(grassProgram);
-  gl.depthFunc(gl.LEQUAL);
-
-  gl.uniformMatrix4fv(grassUniforms.uViewProj, false, viewProj);
-  gl.uniform3f(grassUniforms.uCamPos, pose.x, pose.y, pose.z);
-  gl.uniform3f(grassUniforms.uSunHorizon, glowDir[0], glowDir[1], glowDir[2]);
-  gl.uniform3f(grassUniforms.uLightDir, lightDir[0], lightDir[1], lightDir[2]);
-  gl.uniform3f(grassUniforms.uKeyColor, palette.key[0], palette.key[1], palette.key[2]);
-  gl.uniform1f(grassUniforms.uTime, animTime);
-  gl.uniform1f(grassUniforms.uWind, reduceMotion ? 0.2 : 1);
-  gl.uniform2f(grassUniforms.uWindDir, WIND_DIRECTION[0], WIND_DIRECTION[1]);
-  gl.uniform1f(grassUniforms.uFogDensity, fogDensity);
-  gl.uniform1f(grassUniforms.uFogPower, FOG_POWER);
-  gl.uniform3f(grassUniforms.uHorizonCol, palette.horizon[0], palette.horizon[1], palette.horizon[2]);
-  gl.uniform3f(grassUniforms.uGlowTint, palette.glow[0], palette.glow[1], palette.glow[2]);
-  gl.uniform3f(grassUniforms.uSceneLight, palette.scene[0], palette.scene[1], palette.scene[2]);
-
-  for (const { layer, mesh } of grassLayers) {
-    if (!currentPreset.farGrass && layer.far) continue;
-    gl.uniform1f(grassUniforms.uPeriod, mesh.period);
-    gl.uniform1f(grassUniforms.uFadeStart, layer.fadeStart);
-    gl.uniform1f(grassUniforms.uFadeEnd, layer.fadeEnd);
-    gl.bindVertexArray(mesh.vao);
-    gl.drawElementsInstanced(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_SHORT, 0, mesh.instances);
-  }
-
-  // ---- Pass 5: first-person walker (arms, legs and held item) ----
+  // ---- Pass 3c: first-person walker (arms, legs and held item) ----
+  // Drawn before the water so submerged legs show through the translucent
+  // surface, while held arms above water still sit cleanly in front.
   if (state !== 'title') {
     const bodyInstances = buildBodyInstances(pose, tanHalfFov, aspect, now);
     if (bodyInstances.length > 0) {
@@ -6064,6 +7633,103 @@ function render(now) {
       gl.uniform1f(bodyUniforms.uFogPower, FOG_POWER);
       gl.drawElementsInstanced(gl.TRIANGLES, bodyMesh.indexCount, gl.UNSIGNED_SHORT, 0, bodyMesh.instanceCount);
     }
+  }
+
+  // ---- Pass 4: water surface over the carved basins ----
+  gl.useProgram(waterProgram);
+  gl.bindVertexArray(waterMesh.vao);
+  gl.enable(gl.DEPTH_TEST);
+  gl.depthFunc(gl.LEQUAL);
+  gl.depthMask(false);
+  gl.disable(gl.CULL_FACE);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.uniformMatrix4fv(waterUniforms.uViewProj, false, viewProj);
+  gl.uniform3f(waterUniforms.uCamPos, pose.x, pose.y, pose.z);
+  gl.uniform1f(waterUniforms.uTime, animTime);
+  gl.uniform1f(waterUniforms.uWind, reduceMotion ? 0.25 : 1);
+  gl.uniform1f(waterUniforms.uFadeStart, 96);
+  gl.uniform1f(waterUniforms.uFadeEnd, 140);
+  gl.uniform1f(waterUniforms.uFogDensity, fogDensity);
+  gl.uniform1f(waterUniforms.uFogPower, FOG_POWER);
+  gl.uniform3f(waterUniforms.uHorizonCol, palette.horizon[0], palette.horizon[1], palette.horizon[2]);
+  gl.uniform3f(waterUniforms.uGlowTint, palette.glow[0], palette.glow[1], palette.glow[2]);
+  gl.uniform3f(waterUniforms.uSunHorizon, glowDir[0], glowDir[1], glowDir[2]);
+  gl.uniform3f(waterUniforms.uLightDir, lightDir[0], lightDir[1], lightDir[2]);
+  gl.uniform3f(waterUniforms.uKeyColor, palette.key[0], palette.key[1], palette.key[2]);
+  gl.uniform3f(waterUniforms.uAmbientColor, palette.ambient[0], palette.ambient[1], palette.ambient[2]);
+  gl.uniform3f(waterUniforms.uSceneLight, palette.scene[0], palette.scene[1], palette.scene[2]);
+  gl.uniform3f(waterUniforms.uZenithCol, palette.zenith[0], palette.zenith[1], palette.zenith[2]);
+  gl.uniform4f(
+    waterUniforms.uRipple,
+    waterRipple.x, waterRipple.z,
+    reduceMotion ? waterRipple.strength * 0.5 : waterRipple.strength,
+    0,
+  );
+  setWaterTerrainUniforms(gl, waterUniforms);
+  gl.drawElements(gl.TRIANGLES, waterMesh.indexCount, gl.UNSIGNED_SHORT, 0);
+  gl.disable(gl.BLEND);
+  gl.depthMask(true);
+
+  // ---- Pass 4b: ferns, sprays, wildflowers, reeds and lily pads ----
+  ensureActiveVegetation(pose.x, pose.z);
+  if (vegInstancesDirty) uploadVegetationInstances(renderer);
+  if (vegMesh.instanceCount > 0) {
+    gl.useProgram(vegProgram);
+    gl.bindVertexArray(vegMesh.vao);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.depthMask(true);
+    gl.disable(gl.CULL_FACE);
+    gl.disable(gl.BLEND);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, vegetationTexture);
+    gl.uniform1i(vegUniforms.uAtlas, 0);
+    gl.uniformMatrix4fv(vegUniforms.uViewProj, false, viewProj);
+    gl.uniform3f(vegUniforms.uCamPos, pose.x, pose.y, pose.z);
+    gl.uniform3f(vegUniforms.uSunHorizon, glowDir[0], glowDir[1], glowDir[2]);
+    gl.uniform1f(vegUniforms.uTime, animTime);
+    gl.uniform1f(vegUniforms.uWind, reduceMotion ? 0.15 : 1);
+    gl.uniform2f(vegUniforms.uWindDir, WIND_DIRECTION[0], WIND_DIRECTION[1]);
+    gl.uniform1f(vegUniforms.uFadeStart, currentPreset.vegFadeStart);
+    gl.uniform1f(vegUniforms.uFadeEnd, currentPreset.vegFadeEnd);
+    gl.uniform1f(vegUniforms.uFogDensity, fogDensity);
+    gl.uniform1f(vegUniforms.uFogPower, FOG_POWER);
+    gl.uniform3f(vegUniforms.uHorizonCol, palette.horizon[0], palette.horizon[1], palette.horizon[2]);
+    gl.uniform3f(vegUniforms.uGlowTint, palette.glow[0], palette.glow[1], palette.glow[2]);
+    gl.uniform3f(vegUniforms.uLightDir, lightDir[0], lightDir[1], lightDir[2]);
+    gl.uniform3f(vegUniforms.uKeyColor, palette.key[0], palette.key[1], palette.key[2]);
+    gl.uniform3f(vegUniforms.uAmbientColor, palette.ambient[0], palette.ambient[1], palette.ambient[2]);
+    gl.drawElementsInstanced(gl.TRIANGLES, vegMesh.indexCount, gl.UNSIGNED_SHORT, 0, vegMesh.instanceCount);
+  }
+
+  // ---- Pass 5: instanced grass tufts rooted in the ground ----
+  gl.useProgram(grassProgram);
+  gl.bindVertexArray(null);
+  gl.depthFunc(gl.LEQUAL);
+
+  gl.uniformMatrix4fv(grassUniforms.uViewProj, false, viewProj);
+  gl.uniform3f(grassUniforms.uCamPos, pose.x, pose.y, pose.z);
+  gl.uniform3f(grassUniforms.uSunHorizon, glowDir[0], glowDir[1], glowDir[2]);
+  gl.uniform3f(grassUniforms.uLightDir, lightDir[0], lightDir[1], lightDir[2]);
+  gl.uniform3f(grassUniforms.uKeyColor, palette.key[0], palette.key[1], palette.key[2]);
+  gl.uniform1f(grassUniforms.uTime, animTime);
+  gl.uniform1f(grassUniforms.uWind, reduceMotion ? 0.2 : 1);
+  gl.uniform2f(grassUniforms.uWindDir, WIND_DIRECTION[0], WIND_DIRECTION[1]);
+  gl.uniform1f(grassUniforms.uFogDensity, fogDensity);
+  gl.uniform1f(grassUniforms.uFogPower, FOG_POWER);
+  gl.uniform3f(grassUniforms.uHorizonCol, palette.horizon[0], palette.horizon[1], palette.horizon[2]);
+  gl.uniform3f(grassUniforms.uGlowTint, palette.glow[0], palette.glow[1], palette.glow[2]);
+  gl.uniform3f(grassUniforms.uSceneLight, palette.scene[0], palette.scene[1], palette.scene[2]);
+  setWaterTerrainUniforms(gl, grassUniforms);
+
+  for (const { layer, mesh } of grassLayers) {
+    if (!currentPreset.farGrass && layer.far) continue;
+    gl.uniform1f(grassUniforms.uPeriod, mesh.period);
+    gl.uniform1f(grassUniforms.uFadeStart, layer.fadeStart);
+    gl.uniform1f(grassUniforms.uFadeEnd, layer.fadeEnd);
+    gl.bindVertexArray(mesh.vao);
+    gl.drawElementsInstanced(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_SHORT, 0, mesh.instances);
   }
 
   // ---- Pass 6: shader lighting post-process ----
