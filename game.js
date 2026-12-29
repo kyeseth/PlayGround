@@ -44,6 +44,10 @@ const joystick = byId('joystick');
 const joystickKnob = byId('joystick-knob');
 const jumpBtn = byId('jump-btn');
 const punchBtn = byId('punch-btn');
+const interactBtn = byId('interact-btn');
+const interactPrompt = byId('interact-prompt');
+const interactPromptText = byId('interact-prompt-text');
+const pickupToast = byId('pickup-toast');
 const crosshair = document.querySelector('.crosshair');
 const graphicsNote = byId('graphics-note');
 const hotbar = byId('hotbar');
@@ -94,6 +98,30 @@ const ITEM_DEFS = {
       <path d="M5.7 17.2 7.7 19.1M7.1 15.8 9.1 17.7" opacity=".62"/>
     </svg>`,
   },
+  sticks: {
+    id: 'sticks',
+    name: 'Sticks',
+    detail: 'A little bundle of dry twigs gathered from the forest floor.',
+    icon: `<svg class="item-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4.2 18.2 18.8 7.4"/>
+      <path d="M5.6 7.8 19.2 17.6"/>
+      <path d="M4.8 12.6 19.4 12.3"/>
+      <path d="M7.2 5.6 11.2 18.9" opacity=".66"/>
+      <path d="M14.6 6.8 12.9 18.4" opacity=".52"/>
+      <circle cx="18.8" cy="7.4" r="1.1" fill="currentColor" stroke="none"/>
+      <circle cx="19.2" cy="17.6" r="1.1" fill="currentColor" stroke="none"/>
+    </svg>`,
+  },
+  stone: {
+    id: 'stone',
+    name: 'Stone',
+    detail: 'A smooth grey field stone, cool and heavy in the palm.',
+    icon: `<svg class="item-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4.6 15.2c-.4-2.4.6-5.1 2.9-6.6 1.8-1.2 4.2-1.8 6.4-1.2 2.5.7 4.4 2.9 5.1 5.3.5 1.8.3 3.7-.9 5-1.2 1.4-3.1 2-5 2H8.4c-1.7 0-3.3-1.1-3.8-2.7Z"/>
+      <path d="M8.2 11.6c1.3-.9 2.9-1.4 4.4-1.3 1.4.1 2.7.6 3.7 1.6" opacity=".6"/>
+      <path d="M14.4 16.4c1.3-.1 2.5-.6 3.4-1.5" opacity=".45"/>
+    </svg>`,
+  },
 };
 
 const hotbarItems = new Array(HOTBAR_SIZE).fill(null);
@@ -129,7 +157,8 @@ function triggerStrike() {
   strike.time = 0;
   strike.toolId = item ? item.id : null;
   if (item) {
-    strike.duration = item.id === 'knife' ? 0.4 : 0.54;
+    strike.duration = item.id === 'knife' ? 0.4
+      : (item.id === 'sticks' || item.id === 'stone' ? 0.44 : 0.54);
     strike.hand = 1;
   } else {
     strike.duration = 0.36;
@@ -187,6 +216,18 @@ function selectSlot(index, animate = true) {
     hotbarLabel.classList.add('is-changing');
   }
   if (state === 'inventory') syncInventoryUI();
+}
+
+function countPackedItems() {
+  return inventoryItems.reduce((count, itemId) => count + (itemId ? 1 : 0), 0);
+}
+
+// Gather pickups stow into the first free pack slot; the hotbar is left alone.
+function addItemToInventory(itemId) {
+  const slot = inventoryItems.indexOf(null);
+  if (slot === -1) return false;
+  inventoryItems[slot] = itemId;
+  return true;
 }
 
 function resetLoadout() {
@@ -543,6 +584,7 @@ const SUN_AZIMUTH = Math.atan2(SUN_DIR[0], -SUN_DIR[2]);
 const DEFAULT_WORLD_SEED = 1033;
 const DEFAULT_WORLD_LAYOUT = {
   treeSeed: 1033,
+  pickupSeed: 4821,
   forestMacroOffset: [0.0, 2.1],
   forestMidOffset: [0.0, 0.0],
   grassMacroOffset: [9.25, 16.4],
@@ -557,6 +599,7 @@ function deriveWorldLayout(seed) {
   if (seed === DEFAULT_WORLD_SEED) {
     return {
       treeSeed: DEFAULT_WORLD_LAYOUT.treeSeed,
+      pickupSeed: DEFAULT_WORLD_LAYOUT.pickupSeed,
       forestMacroOffset: DEFAULT_WORLD_LAYOUT.forestMacroOffset.slice(),
       forestMidOffset: DEFAULT_WORLD_LAYOUT.forestMidOffset.slice(),
       grassMacroOffset: DEFAULT_WORLD_LAYOUT.grassMacroOffset.slice(),
@@ -568,6 +611,7 @@ function deriveWorldLayout(seed) {
   const rand = mulberry32((seed ^ 0x5bd1e995) >>> 0);
   const range = (min, max) => min + (max - min) * rand();
   const treeSeed = Math.floor(rand() * 1e9);
+  const pickupSeed = Math.floor(rand() * 1e9);
   const forestMacroOffset = [range(0, 100), range(0, 100)];
   const forestMidOffset = [range(0, 100), range(0, 100)];
   const grassSeeds = [Math.floor(rand() * 99999) + 1, Math.floor(rand() * 99999) + 1];
@@ -589,6 +633,7 @@ function deriveWorldLayout(seed) {
 
   return {
     treeSeed,
+    pickupSeed,
     forestMacroOffset,
     forestMidOffset,
     grassMacroOffset,
@@ -1362,6 +1407,9 @@ uniform vec3 uLightDir;
 uniform vec3 uKeyColor;
 uniform vec3 uAmbientColor;
 uniform vec3 uBodyGlow;
+uniform vec3 uHorizonCol;
+uniform float uFogDensity;
+uniform float uFogPower;
 
 float hash21(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -1391,6 +1439,11 @@ void main() {
   lit += vColor * uBodyGlow * (0.32 + 0.24 * wrap);
 
   vec3 col = clamp(lit, 0.0, 1.0);
+  // Ground pickups use the same horizon haze as the forest; the walker body
+  // stays crisp with density 0 so it never fades into its own view.
+  float camDist = length(uCamPos - vWorld);
+  float fog = 1.0 - exp(-pow(camDist * uFogDensity, uFogPower));
+  col = mix(col, uHorizonCol, clamp(fog, 0.0, 1.0));
   float dither = (hash21(gl_FragCoord.xy) - 0.5) / 255.0;
   outColor = vec4(col + dither, 1.0);
 }
@@ -1780,6 +1833,341 @@ function resolveTreeCollisions() {
       player.x += minDist;
     }
   }
+}
+
+/* --------------------------------------------------------------------------
+   Ground pickups — stick piles and stones scattered across the meadow.
+   Placements are deterministic per world cell; picked-up items are stowed
+   in the pack and removed from the world until the walk or world resets.
+   -------------------------------------------------------------------------- */
+
+const PICKUP_CELL_SIZE = 4.5;
+const PICKUP_RANGE = 21;
+const PICKUP_INTERACT_RANGE = 2.65;
+const PICKUP_DEFS = {
+  sticks: { itemId: 'sticks', prompt: 'Pick up sticks' },
+  stone: { itemId: 'stone', prompt: 'Pick up stone' },
+};
+// Warm field-stone greys: the cool sky fill would turn neutral grey blue.
+const PICKUP_STONE = {
+  base: [0.44, 0.42, 0.36],
+  light: [0.56, 0.53, 0.44],
+  dark: [0.30, 0.29, 0.25],
+  top: [0.67, 0.63, 0.52],
+  pebble: [0.48, 0.45, 0.38],
+  moss: [0.30, 0.35, 0.18],
+};
+
+// Two friendly starter pickups sit just ahead of the spawn clearing.
+const STARTER_PICKUPS = [
+  { id: 'starter-sticks', kind: 'sticks', x: 0.85, z: -2.05, rotation: 0.65, scale: 1.06, seed: 0.31 },
+  { id: 'starter-stone', kind: 'stone', x: -1.15, z: -2.05, rotation: 2.15, scale: 0.98, seed: 0.67 },
+];
+
+let activePickups = [];
+let activePickupCellX = NaN;
+let activePickupCellZ = NaN;
+let pickupInstancesDirty = true;
+const collectedPickups = new Set();
+let activeInteractTarget = null;
+let interactPromptKey = '';
+
+function pickupCellHash(cx, cz, salt) {
+  const pickupSeed = worldLayout.pickupSeed;
+  return hash2(
+    cx * 2.137 + salt * 43.31 + 5.7 + pickupSeed * 0.613,
+    cz * 2.137 - salt * 87.17 - 3.4 + pickupSeed * 1.117,
+  );
+}
+
+function pickupNearTree(x, z) {
+  const baseX = Math.floor(x / TREE_CELL_SIZE);
+  const baseZ = Math.floor(z / TREE_CELL_SIZE);
+  for (let dz = -1; dz <= 1; dz++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const tree = treeForCell(baseX + dx, baseZ + dz);
+      if (!tree) continue;
+      if (Math.hypot(tree.x - x, tree.z - z) < tree.radius + 0.7) return true;
+    }
+  }
+  return false;
+}
+
+function pickupForCell(cx, cz) {
+  const x = (cx + 0.14 + 0.72 * pickupCellHash(cx, cz, 1)) * PICKUP_CELL_SIZE;
+  const z = (cz + 0.14 + 0.72 * pickupCellHash(cx, cz, 2)) * PICKUP_CELL_SIZE;
+  const dist = Math.hypot(x, z);
+  // Keep the spawn clearing open for the two starter pickups.
+  if (dist < 4.0) return null;
+  if (pickupCellHash(cx, cz, 3) > 0.46) return null;
+  if (pickupNearTree(x, z)) return null;
+
+  const forest = sampleForestField(x, z);
+  const stickChance = 0.42 + 0.2 * smoothstepRange(0.34, 0.62, forest);
+  const kind = pickupCellHash(cx, cz, 4) < stickChance ? 'sticks' : 'stone';
+  const sizeRoll = pickupCellHash(cx, cz, 6);
+  return {
+    id: `pickup-${cx}-${cz}`,
+    kind,
+    x,
+    z,
+    rotation: pickupCellHash(cx, cz, 5) * Math.PI * 2,
+    scale: kind === 'stone' ? 0.78 + sizeRoll * 0.24 : 0.92 + sizeRoll * 0.26,
+    seed: pickupCellHash(cx, cz, 7),
+  };
+}
+
+function ensureActivePickups(camX, camZ) {
+  const cx = Math.floor(camX / PICKUP_CELL_SIZE);
+  const cz = Math.floor(camZ / PICKUP_CELL_SIZE);
+  if (cx === activePickupCellX && cz === activePickupCellZ) return;
+  activePickupCellX = cx;
+  activePickupCellZ = cz;
+
+  const list = [];
+  for (const starter of STARTER_PICKUPS) {
+    if (collectedPickups.has(starter.id)) continue;
+    if (Math.hypot(starter.x - camX, starter.z - camZ) > PICKUP_RANGE + 2) continue;
+    list.push(starter);
+  }
+
+  const range = Math.ceil(PICKUP_RANGE / PICKUP_CELL_SIZE);
+  for (let gz = cz - range; gz <= cz + range; gz++) {
+    for (let gx = cx - range; gx <= cx + range; gx++) {
+      const pickup = pickupForCell(gx, gz);
+      if (!pickup || collectedPickups.has(pickup.id)) continue;
+      if (Math.hypot(pickup.x - camX, pickup.z - camZ) > PICKUP_RANGE) continue;
+      list.push(pickup);
+    }
+  }
+
+  activePickups = list;
+  pickupInstancesDirty = true;
+}
+
+function findNearbyPickup() {
+  const fx = Math.sin(player.yaw);
+  const fz = -Math.cos(player.yaw);
+  const playerY = terrainHeight(player.x, player.z);
+  let best = null;
+  let bestScore = Infinity;
+  for (let i = 0; i < activePickups.length; i++) {
+    const pickup = activePickups[i];
+    const dx = pickup.x - player.x;
+    const dz = pickup.z - player.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > PICKUP_INTERACT_RANGE) continue;
+    if (Math.abs(terrainHeight(pickup.x, pickup.z) - playerY) > 1.3) continue;
+    const facing = dist > 1e-3 ? (dx * fx + dz * fz) / dist : 1;
+    // Very close pickups are reachable at your feet; further ones must be ahead.
+    if (dist > 0.85 && facing < 0.1) continue;
+    const score = dist - facing * 0.5;
+    if (score < bestScore) {
+      best = pickup;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+function setActiveInteractTarget(target) {
+  activeInteractTarget = target;
+  const key = target ? target.id : '';
+  if (key === interactPromptKey) return;
+  interactPromptKey = key;
+  if (target) {
+    const def = PICKUP_DEFS[target.kind];
+    interactPromptText.textContent = def.prompt;
+    interactPrompt.setAttribute('aria-label', def.prompt);
+    interactPrompt.hidden = false;
+    interactBtn.classList.add('is-ready');
+    interactBtn.setAttribute('aria-label', def.prompt);
+  } else {
+    interactPrompt.hidden = true;
+    interactBtn.classList.remove('is-ready');
+    interactBtn.setAttribute('aria-label', 'Interact — move near sticks or stones');
+  }
+}
+
+function syncInteractTarget() {
+  setActiveInteractTarget(state === 'playing' && !settingsOpen ? findNearbyPickup() : null);
+}
+
+function showPickupToast(message) {
+  if (!pickupToast) return;
+  pickupToast.textContent = message;
+  pickupToast.classList.remove('is-visible');
+  void pickupToast.offsetWidth;
+  pickupToast.classList.add('is-visible');
+}
+
+function tryInteract() {
+  if (state !== 'playing' || settingsOpen) return false;
+  ensureActivePickups(player.x, player.z);
+  const target = findNearbyPickup();
+  if (!target) {
+    setActiveInteractTarget(null);
+    showPickupToast('Nothing in reach to pick up');
+    return false;
+  }
+  const def = PICKUP_DEFS[target.kind];
+  if (!addItemToInventory(def.itemId)) {
+    showPickupToast('Pack is full');
+    return false;
+  }
+
+  collectedPickups.add(target.id);
+  const index = activePickups.indexOf(target);
+  if (index !== -1) activePickups.splice(index, 1);
+  pickupInstancesDirty = true;
+  const item = ITEM_DEFS[def.itemId];
+  showPickupToast(`${item.name} added to pack · ${countPackedItems()} / ${INVENTORY_SIZE}`);
+  setActiveInteractTarget(findNearbyPickup());
+  return true;
+}
+
+function resetPickups() {
+  collectedPickups.clear();
+  activePickups = [];
+  activePickupCellX = NaN;
+  activePickupCellZ = NaN;
+  pickupInstancesDirty = true;
+  setActiveInteractTarget(null);
+}
+
+function pushWorldBox(out, center, frame, sx, sy, sz, color) {
+  const { ax, ay, az } = frame;
+  out.push(
+    ax[0] * sx, ax[1] * sx, ax[2] * sx, 0,
+    ay[0] * sy, ay[1] * sy, ay[2] * sy, 0,
+    az[0] * sz, az[1] * sz, az[2] * sz, 0,
+    center[0], center[1], center[2], 1,
+    color[0], color[1], color[2], 0,
+  );
+}
+
+function pushSticksPickup(out, pickup) {
+  const scale = pickup.scale || 1;
+  const baseY = terrainHeight(pickup.x, pickup.z);
+  const rng = mulberry32((Math.floor(pickup.seed * 1e9) ^ 0x51ed270b) >>> 0);
+  const palette = [
+    [0.51, 0.34, 0.18], [0.43, 0.28, 0.15], [0.61, 0.44, 0.24],
+    [0.36, 0.23, 0.12], [0.56, 0.39, 0.21],
+  ];
+  // Two lower sticks cradle three crossed twigs to form a small, readable pile.
+  const layers = [
+    { dy: 0.032, len: 0.68, thick: 0.056, yaw: -0.16, tilt: 0.02, roll: 0.05, ox: -0.05, oz: 0.04 },
+    { dy: 0.038, len: 0.62, thick: 0.052, yaw: 0.14, tilt: -0.03, roll: -0.04, ox: 0.06, oz: -0.05 },
+    { dy: 0.082, len: 0.56, thick: 0.050, yaw: 0.72, tilt: 0.09, roll: 0.16, ox: -0.02, oz: 0.02 },
+    { dy: 0.098, len: 0.52, thick: 0.048, yaw: -0.58, tilt: -0.08, roll: -0.14, ox: 0.03, oz: -0.01 },
+    { dy: 0.132, len: 0.48, thick: 0.046, yaw: 1.48, tilt: 0.06, roll: 0.10, ox: 0.0, oz: 0.0 },
+  ];
+  for (const layer of layers) {
+    const yaw = pickup.rotation + layer.yaw + (rng() - 0.5) * 0.3;
+    const tilt = layer.tilt + (rng() - 0.5) * 0.14;
+    const roll = layer.roll + (rng() - 0.5) * 0.18;
+    const frame = rigAxes(tilt, yaw, roll);
+    const ox = layer.ox + (rng() - 0.5) * 0.06;
+    const oz = layer.oz + (rng() - 0.5) * 0.08;
+    const center = [
+      pickup.x + (frame.ax[0] * ox + frame.az[0] * oz) * scale,
+      baseY + layer.dy * scale,
+      pickup.z + (frame.ax[2] * ox + frame.az[2] * oz) * scale,
+    ];
+    const baseCol = palette[Math.floor(rng() * palette.length)];
+    const tone = 0.9 + rng() * 0.22;
+    const color = [
+      clamp(baseCol[0] * tone, 0, 1),
+      clamp(baseCol[1] * tone, 0, 1),
+      clamp(baseCol[2] * tone, 0, 1),
+    ];
+    pushWorldBox(out, center, frame, layer.thick * scale, layer.thick * 0.92 * scale, layer.len * scale, color);
+  }
+  // A couple of dry leaves caught between the twigs.
+  const leafFrame = rigAxes(0.03, pickup.rotation + 0.7, 0.06);
+  pushWorldBox(
+    out,
+    [pickup.x + 0.21 * scale, baseY + 0.022 * scale, pickup.z - 0.15 * scale],
+    leafFrame, 0.13 * scale, 0.018 * scale, 0.075 * scale, [0.38, 0.42, 0.19],
+  );
+  const leafFrame2 = rigAxes(-0.02, pickup.rotation - 0.8, -0.04);
+  pushWorldBox(
+    out,
+    [pickup.x - 0.17 * scale, baseY + 0.02 * scale, pickup.z + 0.17 * scale],
+    leafFrame2, 0.10 * scale, 0.016 * scale, 0.06 * scale, [0.52, 0.43, 0.18],
+  );
+}
+
+function pushStonePickup(out, pickup) {
+  const scale = pickup.scale || 1;
+  const baseY = terrainHeight(pickup.x, pickup.z);
+  const rng = mulberry32((Math.floor(pickup.seed * 1e9) ^ 0x2f6e2b1) >>> 0);
+  const x = pickup.x;
+  const z = pickup.z;
+  const yaw = pickup.rotation;
+
+  // Main boulder with a lighter shoulder, a shaded front and a sunlit crown.
+  pushWorldBox(
+    out,
+    [x, baseY + 0.135 * scale, z],
+    rigAxes(0.05, yaw, 0.06),
+    0.46 * scale, 0.31 * scale, 0.40 * scale, PICKUP_STONE.base,
+  );
+  pushWorldBox(
+    out,
+    [x + 0.07 * scale, baseY + 0.245 * scale, z - 0.03 * scale],
+    rigAxes(-0.08, yaw + 0.45, 0.10),
+    0.32 * scale, 0.21 * scale, 0.28 * scale, PICKUP_STONE.light,
+  );
+  pushWorldBox(
+    out,
+    [x - 0.10 * scale, baseY + 0.095 * scale, z + 0.11 * scale],
+    rigAxes(0.02, yaw - 0.55, -0.08),
+    0.28 * scale, 0.18 * scale, 0.24 * scale, PICKUP_STONE.dark,
+  );
+  pushWorldBox(
+    out,
+    [x + 0.02 * scale, baseY + 0.29 * scale, z + 0.02 * scale],
+    rigAxes(0.14, yaw + 1.1, -0.06),
+    0.20 * scale, 0.09 * scale, 0.17 * scale, PICKUP_STONE.top,
+  );
+  if (rng() < 0.72) {
+    pushWorldBox(
+      out,
+      [x - 0.08 * scale, baseY + 0.27 * scale, z - 0.08 * scale],
+      rigAxes(0.09, yaw + 0.1, 0.12),
+      0.20 * scale, 0.045 * scale, 0.16 * scale, PICKUP_STONE.moss,
+    );
+  }
+  // A small companion pebble adds a natural, gathered look.
+  const side = rng() < 0.5 ? -1 : 1;
+  pushWorldBox(
+    out,
+    [x + side * 0.32 * scale, baseY + 0.055 * scale, z + 0.18 * scale],
+    rigAxes(0.04, yaw + 2.2, 0.12),
+    0.16 * scale, 0.11 * scale, 0.14 * scale, PICKUP_STONE.pebble,
+  );
+}
+
+function buildPickupInstances() {
+  const out = [];
+  for (let i = 0; i < activePickups.length; i++) {
+    const pickup = activePickups[i];
+    if (collectedPickups.has(pickup.id)) continue;
+    if (pickup.kind === 'sticks') pushSticksPickup(out, pickup);
+    else pushStonePickup(out, pickup);
+  }
+  return new Float32Array(out);
+}
+
+function uploadPickupInstances(current) {
+  const data = buildPickupInstances();
+  const { gl, pickupMesh } = current;
+  gl.bindBuffer(gl.ARRAY_BUFFER, pickupMesh.instanceBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, data.length ? data : new Float32Array(20), gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, null);
+  pickupMesh.instanceCount = data.length / 20;
+  pickupInstancesDirty = false;
 }
 
 /* --------------------------------------------------------------------------
@@ -2782,6 +3170,73 @@ function pushHeldItem(out, rig, itemId, grip, fore, time, swing = null) {
     pushItemBox(out, rig, origin, frame, -0.003, 0.274, 0.006, 0.04, 0.068, 0.019, C.stoneLight);
     pushItemBox(out, rig, origin, frame, -0.006, 0.316, 0.008, 0.022, 0.05, 0.016, C.edge, 0.06);
     pushItemBox(out, rig, origin, frame, 0.027, 0.2, 0.012, 0.007, 0.19, 0.01, C.edge, 0.03);
+    return;
+  }
+
+  if (itemId === 'sticks') {
+    // A loose sheaf of thin, crooked twigs held diagonally across the palm.
+    // Each twig is two short segments with a kink so the bundle reads as
+    // gathered kindling rather than parallel fingers.
+    const baseRx = -0.3 + sway * 0.4 + wind * 0.7 - ext * 0.95;
+    const baseRy = 0.18 + sway * 0.2 + wind * 0.05 - ext * 0.16;
+    const baseRz = 0.98 + sway + wind * 0.16 - ext * 0.28;
+    const base = rigAxes(baseRx, baseRy, baseRz);
+    const twigs = [
+      { ox: -0.03, oy: 0.06, oz: 0.008, rx: 0.04, ry: -0.07, rz: 0.24, len: 0.32, kink: -0.16, col: C.wood },
+      { ox: -0.012, oy: 0.075, oz: -0.016, rx: 0.02, ry: 0.05, rz: 0.08, len: 0.37, kink: 0.12, col: C.woodLight },
+      { ox: 0.01, oy: 0.07, oz: 0.016, rx: -0.03, ry: 0.08, rz: -0.04, len: 0.35, kink: 0.15, col: C.ropeDark },
+      { ox: 0.03, oy: 0.058, oz: -0.002, rx: -0.05, ry: -0.06, rz: -0.22, len: 0.29, kink: -0.13, col: C.wood },
+      { ox: 0.002, oy: 0.064, oz: 0.028, rx: 0.06, ry: 0.01, rz: 0.12, len: 0.26, kink: 0.18, col: C.woodLight },
+    ];
+    for (const twig of twigs) {
+      const lower = rigAxes(baseRx + twig.rx, baseRy + twig.ry, baseRz + twig.rz);
+      const upper = rigAxes(baseRx + twig.rx + twig.kink * 0.6, baseRy + twig.ry + twig.kink, baseRz + twig.rz + twig.kink * 1.4);
+      const lowerLen = twig.len * 0.58;
+      const upperLen = twig.len * 0.52;
+      const start = rigFramePoint(origin, lower, twig.ox, twig.oy, twig.oz);
+      pushRigPart(out, rig, start[0], start[1], start[2], lower.ax, lower.ay, lower.az, 0.017, lowerLen, 0.018, twig.col);
+      // Bend the upper half from the lower half's tip so the kink stays joined.
+      const joint = [
+        start[0] + lower.ay[0] * lowerLen * 0.45,
+        start[1] + lower.ay[1] * lowerLen * 0.45,
+        start[2] + lower.ay[2] * lowerLen * 0.45,
+      ];
+      const upperCenter = [
+        joint[0] + upper.ay[0] * upperLen * 0.46,
+        joint[1] + upper.ay[1] * upperLen * 0.46,
+        joint[2] + upper.ay[2] * upperLen * 0.46,
+      ];
+      pushRigPart(out, rig, upperCenter[0], upperCenter[1], upperCenter[2], upper.ax, upper.ay, upper.az, 0.014, upperLen, 0.015, twig.col);
+      // A small snapped side nub sprouting near the upper end.
+      const nub = [
+        upperCenter[0] + upper.ax[0] * 0.022 + upper.ay[0] * upperLen * 0.28,
+        upperCenter[1] + upper.ax[1] * 0.022 + upper.ay[1] * upperLen * 0.28,
+        upperCenter[2] + upper.ax[2] * 0.022 + upper.ay[2] * upperLen * 0.28,
+      ];
+      pushRigPart(out, rig, nub[0], nub[1], nub[2], upper.ax, upper.ay, upper.az, 0.03, 0.011, 0.013, C.woodDark);
+    }
+    for (const wrapY of [-0.005, 0.03]) {
+      pushItemBox(out, rig, origin, base, 0, wrapY, 0, 0.086, 0.014, 0.07, C.rope);
+    }
+    return;
+  }
+
+  if (itemId === 'stone') {
+    const frame = rigAxes(
+      -0.22 + sway * 0.35 + wind * 0.6 - ext * 0.9,
+      0.12 + sway * 0.2 + wind * 0.05 - ext * 0.14,
+      0.4 + sway + wind * 0.16 - ext * 0.28,
+    );
+    const heldStone = {
+      base: [0.52, 0.50, 0.44],
+      light: [0.65, 0.61, 0.51],
+      dark: [0.36, 0.34, 0.29],
+      moss: [0.34, 0.40, 0.21],
+    };
+    pushItemBox(out, rig, origin, frame, 0, 0.062, 0.008, 0.122, 0.102, 0.108, heldStone.base);
+    pushItemBox(out, rig, origin, frame, 0.026, 0.094, -0.008, 0.082, 0.062, 0.076, heldStone.light);
+    pushItemBox(out, rig, origin, frame, -0.032, 0.036, 0.018, 0.072, 0.058, 0.064, heldStone.dark);
+    pushItemBox(out, rig, origin, frame, -0.014, 0.116, 0.012, 0.068, 0.026, 0.056, heldStone.moss);
   }
 }
 
@@ -3137,6 +3592,7 @@ function createRenderer() {
   ]);
   const bodyUniforms = getUniforms(gl, bodyProgram, [
     'uViewProj', 'uCamPos', 'uLightDir', 'uKeyColor', 'uAmbientColor', 'uBodyGlow',
+    'uFogDensity', 'uFogPower', 'uHorizonCol',
   ]);
 
   // Fullscreen triangle for the sky.
@@ -3157,6 +3613,7 @@ function createRenderer() {
   }));
   const treeMesh = createTreeMesh(gl);
   const bodyMesh = createBodyMesh(gl);
+  const pickupMesh = createBodyMesh(gl);
 
   const software = isSoftwareRenderer(gl);
   const aniso = software
@@ -3172,7 +3629,7 @@ function createRenderer() {
   return {
     gl, skyProgram, groundProgram, grassProgram, treeProgram, bodyProgram,
     skyUniforms, groundUniforms, grassUniforms, treeUniforms, bodyUniforms,
-    skyVao, groundMesh, grassLayers, treeMesh, bodyMesh, groundTexture, treeFoliageTexture, lodBias,
+    skyVao, groundMesh, grassLayers, treeMesh, bodyMesh, pickupMesh, groundTexture, treeFoliageTexture, lodBias,
     software, aniso, maxAniso,
   };
 }
@@ -3445,10 +3902,9 @@ function blurActiveElement() {
 
 function syncInventoryUI() {
   const selected = getSelectedItem();
-  const filled = inventoryItems.reduce((count, itemId) => count + (itemId ? 1 : 0), 0);
   inventoryEquipped.textContent = selected ? selected.name : 'Empty';
   inventoryEquipped.classList.toggle('is-empty', !selected);
-  inventoryCount.textContent = `${filled} / ${INVENTORY_SIZE}`;
+  inventoryCount.textContent = `${countPackedItems()} / ${INVENTORY_SIZE}`;
   const hotbarButtons = inventoryHotbar.children;
   for (let i = 0; i < hotbarButtons.length; i++) {
     const active = i === selectedSlot;
@@ -3532,12 +3988,14 @@ function applyWorldLayout(seed) {
   activeTreeCellZ = NaN;
   treeInstancesDirty = true;
   rebuildGrassLayers();
+  resetPickups();
   updateWorldLabels();
 }
 
 function resetWalk() {
   cancelStrike();
   resetLoadout();
+  resetPickups();
   player.x = 0;
   player.z = 0;
   player.yaw = 0;
@@ -3674,6 +4132,7 @@ function resetInputs() {
   look.pointerId = null;
   resetJoystick();
   jumpBtn.classList.remove('is-pressed');
+  interactBtn.classList.remove('is-pressed');
   cancelStrike();
 }
 
@@ -3773,6 +4232,34 @@ punchBtn.addEventListener('pointerdown', (event) => {
 punchBtn.addEventListener('pointerup', releasePunch);
 punchBtn.addEventListener('pointercancel', releasePunch);
 punchBtn.addEventListener('pointerleave', releasePunch);
+
+function pressInteract() {
+  if (state !== 'playing') return;
+  interactBtn.classList.add('is-pressed');
+  tryInteract();
+}
+
+function releaseInteract() {
+  interactBtn.classList.remove('is-pressed');
+}
+
+interactBtn.addEventListener('pointerdown', (event) => {
+  if (state !== 'playing') return;
+  event.preventDefault();
+  event.stopPropagation();
+  pressInteract();
+});
+interactBtn.addEventListener('pointerup', releaseInteract);
+interactBtn.addEventListener('pointercancel', releaseInteract);
+interactBtn.addEventListener('pointerleave', releaseInteract);
+
+interactPrompt.addEventListener('pointerdown', (event) => {
+  if (state !== 'playing') return;
+  event.preventDefault();
+  event.stopPropagation();
+  tryInteract();
+});
+interactPrompt.addEventListener('click', (event) => event.stopPropagation());
 
 // Look controls: touch drag, mouse drag fallback, and captured-mouse look.
 // While the mouse is captured, the left button throws a punch / swings instead.
@@ -3923,6 +4410,11 @@ window.addEventListener('keydown', (event) => {
 
   if (event.code === 'KeyF') {
     triggerStrike();
+    return;
+  }
+
+  if (event.code === 'KeyE') {
+    tryInteract();
     return;
   }
 
@@ -4079,6 +4571,7 @@ function update(dt) {
   if (state === 'playing') {
     ensureActiveTrees(player.x, player.z);
     resolveTreeCollisions();
+    ensureActivePickups(player.x, player.z);
   }
 
   const speed = Math.hypot(player.vx, player.vz);
@@ -4118,6 +4611,9 @@ function update(dt) {
   // ---- Field of view ----
   const fovTarget = settings.fov + (wantRun && hasInput ? SPRINT_FOV_BOOST : 0);
   player.fov += (fovTarget - player.fov) * (1 - Math.exp(-5.5 * dt));
+
+  // ---- Nearby pickup prompt and touch Interact button ----
+  syncInteractTarget();
 
   // ---- Clock, sky and HUD ----
   playTime += dt;
@@ -4212,7 +4708,7 @@ function render(now) {
   const {
     gl, skyProgram, groundProgram, grassProgram, treeProgram, bodyProgram,
     skyUniforms, groundUniforms, grassUniforms, treeUniforms, bodyUniforms,
-    skyVao, groundMesh, grassLayers, treeMesh, bodyMesh, groundTexture, treeFoliageTexture, lodBias,
+    skyVao, groundMesh, grassLayers, treeMesh, bodyMesh, pickupMesh, groundTexture, treeFoliageTexture, lodBias,
   } = renderer;
   const pose = getCameraPose(now);
 
@@ -4349,6 +4845,29 @@ function render(now) {
     gl.drawElementsInstanced(gl.TRIANGLES, treeMesh.indexCount, gl.UNSIGNED_SHORT, 0, treeMesh.instanceCount);
   }
 
+  // ---- Pass 3b: pickable stick piles and stones resting on the ground ----
+  ensureActivePickups(pose.x, pose.z);
+  if (pickupInstancesDirty) uploadPickupInstances(renderer);
+  if (pickupMesh.instanceCount > 0) {
+    gl.useProgram(bodyProgram);
+    gl.bindVertexArray(pickupMesh.vao);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.depthMask(true);
+    gl.disable(gl.CULL_FACE);
+    gl.disable(gl.BLEND);
+    gl.uniformMatrix4fv(bodyUniforms.uViewProj, false, viewProj);
+    gl.uniform3f(bodyUniforms.uCamPos, pose.x, pose.y, pose.z);
+    gl.uniform3f(bodyUniforms.uLightDir, lightDir[0], lightDir[1], lightDir[2]);
+    gl.uniform3f(bodyUniforms.uKeyColor, palette.key[0], palette.key[1], palette.key[2]);
+    gl.uniform3f(bodyUniforms.uAmbientColor, palette.ambient[0], palette.ambient[1], palette.ambient[2]);
+    gl.uniform3f(bodyUniforms.uBodyGlow, 0, 0, 0);
+    gl.uniform3f(bodyUniforms.uHorizonCol, palette.horizon[0], palette.horizon[1], palette.horizon[2]);
+    gl.uniform1f(bodyUniforms.uFogDensity, fogDensity);
+    gl.uniform1f(bodyUniforms.uFogPower, FOG_POWER);
+    gl.drawElementsInstanced(gl.TRIANGLES, pickupMesh.indexCount, gl.UNSIGNED_SHORT, 0, pickupMesh.instanceCount);
+  }
+
   // ---- Pass 4: instanced grass tufts rooted in the ground ----
   gl.useProgram(grassProgram);
   gl.depthFunc(gl.LEQUAL);
@@ -4392,6 +4911,9 @@ function render(now) {
       gl.uniform3f(bodyUniforms.uKeyColor, palette.key[0], palette.key[1], palette.key[2]);
       gl.uniform3f(bodyUniforms.uAmbientColor, palette.ambient[0], palette.ambient[1], palette.ambient[2]);
       gl.uniform3f(bodyUniforms.uBodyGlow, 0, 0, 0);
+      gl.uniform3f(bodyUniforms.uHorizonCol, palette.horizon[0], palette.horizon[1], palette.horizon[2]);
+      gl.uniform1f(bodyUniforms.uFogDensity, 0);
+      gl.uniform1f(bodyUniforms.uFogPower, FOG_POWER);
       gl.drawElementsInstanced(gl.TRIANGLES, bodyMesh.indexCount, gl.UNSIGNED_SHORT, 0, bodyMesh.instanceCount);
     }
   }

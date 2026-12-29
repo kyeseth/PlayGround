@@ -51,6 +51,13 @@
 
       <div class="crosshair" aria-hidden="true"></div>
 
+      <button id="interact-prompt" class="interact-prompt" type="button" aria-label="Interact" hidden>
+        <kbd class="desktop-only" aria-hidden="true">E</kbd>
+        <span id="interact-prompt-text">Pick up</span>
+      </button>
+
+      <div id="pickup-toast" class="pickup-toast" role="status" aria-live="polite"></div>
+
       <div class="hud__stat" aria-live="off">
         <span class="hud__label">Distance walked</span>
         <span class="hud__value"><strong id="hud-distance">0</strong><span>m</span></span>
@@ -72,6 +79,8 @@
         <i></i>
         <span><kbd>F</kbd> Punch</span>
         <i></i>
+        <span><kbd>E</kbd> Interact</span>
+        <i></i>
         <span><kbd>1-9</kbd> Items</span>
         <i></i>
         <span><kbd>I</kbd> Pack</span>
@@ -89,6 +98,13 @@
         </div>
         <div class="joystick__knob" id="joystick-knob" aria-hidden="true"></div>
       </div>
+
+      <button id="interact-btn" class="interact-btn" type="button" aria-label="Interact">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+          <path d="M12 4.5v8.2m0 0L8.8 9.5M12 12.7l3.2-3.2M5.2 15.4v2c0 1 .8 1.8 1.8 1.8h10c1 0 1.8-.8 1.8-1.8v-2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span>Interact</span>
+      </button>
 
       <button id="punch-btn" class="punch-btn" type="button" aria-label="Punch">
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
@@ -154,6 +170,7 @@
           <li><span class="keys"><kbd>Shift</kbd></span><span class="legend__label">Run</span></li>
           <li><span class="keys"><kbd>Space</kbd></span><span class="legend__label">Jump</span></li>
           <li><span class="keys"><kbd>F</kbd><kbd>LMB</kbd></span><span class="legend__label">Punch</span></li>
+          <li><span class="keys"><kbd>E</kbd></span><span class="legend__label">Interact</span></li>
         </ul>
 
         <ul class="legend legend--touch touch-only" aria-label="Touch controls">
@@ -161,6 +178,7 @@
           <li><span class="legend__num">02</span><span class="legend__label">Drag the view to look around</span></li>
           <li><span class="legend__num">03</span><span class="legend__label">Tap Jump to hop</span></li>
           <li><span class="legend__num">04</span><span class="legend__label">Tap Punch to swing</span></li>
+          <li><span class="legend__num">05</span><span class="legend__label">Tap Interact to gather sticks and stones</span></li>
         </ul>
       </div>
       <p class="screen__foot" aria-hidden="true">No walls <i></i> No goals <i></i> No edge</p>
