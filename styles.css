@@ -932,6 +932,19 @@ kbd {
   100% { filter: none; opacity: 1; }
 }
 
+.vital--health.is-healed .vital__fill {
+  animation: vitalHeal 0.5s ease-out;
+}
+
+.vital--health.is-healed .vital__icon {
+  animation: vitalHeal 0.5s ease-out;
+}
+
+@keyframes vitalHeal {
+  0% { filter: brightness(1.75) saturate(1.15); }
+  100% { filter: none; }
+}
+
 .vital--stamina.is-exhausted .vital__label {
   color: #ffb59c;
 }

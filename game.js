@@ -109,6 +109,31 @@ const ITEM_DEFS = {
       <path d="M5.7 17.2 7.7 19.1M7.1 15.8 9.1 17.7" opacity=".62"/>
     </svg>`,
   },
+  bow: {
+    id: 'bow',
+    name: 'Bow',
+    maxStack: 1,
+    detail: 'A supple spruce bow strung with twisted cord.',
+    icon: `<svg class="item-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M9 3.2c4.6 1.4 7.6 4.9 7.6 8.8S13.6 19.4 9 20.8"/>
+      <path d="M9 3.2v17.6" opacity=".7"/>
+      <path d="M4.8 12h15.4"/>
+      <path d="M17 9.6 20.2 12 17 14.4"/>
+      <path d="m4.8 12 2.3-1.5M4.8 12l2.3 1.5" opacity=".62"/>
+    </svg>`,
+  },
+  bandages: {
+    id: 'bandages',
+    name: 'Bandages',
+    maxStack: 5,
+    detail: 'Clean linen strips for patching a wound. Stacks up to 5.',
+    icon: `<svg class="item-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="3.4" y="8.2" width="17.2" height="9.6" rx="4.6"/>
+      <path d="M8.5 8.4c1.5 1.6 1.5 7.6 0 9.2M12.6 8.4c1.4 1.6 1.4 7.6 0 9.2" opacity=".58"/>
+      <path d="M16.9 10.5v5M14.7 13h4.4"/>
+      <path d="M4.4 10.2c-.9 2.4-.5 4.7.9 6.4" opacity=".45"/>
+    </svg>`,
+  },
   sticks: {
     id: 'sticks',
     name: 'Sticks',
@@ -171,6 +196,7 @@ const PUNCH_DAMAGE = 5;
 const TREE_FALL_CRACK_HOLD = 0.42;
 const TREE_FALL_DURATION = 1.2;
 const TREE_FALL_LINGER = 2.6;
+const BANDAGE_HEAL = 25;
 
 const strike = {
   active: false,
@@ -189,12 +215,44 @@ function playStrikePulse() {
   crosshair.classList.add('is-striking');
 }
 
+function useBandage() {
+  const stack = getSelectedStack();
+  if (!stack || stack.id !== 'bandages') return false;
+  if (player.health >= MAX_HEALTH) {
+    showPickupToast('Health is already full');
+    return false;
+  }
+  const before = player.health;
+  player.health = Math.min(MAX_HEALTH, player.health + BANDAGE_HEAL);
+  const healed = Math.round(player.health - before);
+  stack.count -= 1;
+  const remaining = stack.count;
+  if (remaining <= 0) hotbarItems[selectedSlot] = null;
+  renderHotbar();
+  selectSlot(selectedSlot, false);
+  updateHud();
+  if (healthVital) {
+    healthVital.classList.remove('is-healed');
+    void healthVital.offsetWidth;
+    healthVital.classList.add('is-healed');
+  }
+  showPickupToast(remaining > 0
+    ? `Bandage applied · +${healed} health · ×${remaining} left`
+    : `Bandage applied · +${healed} health · none left`);
+  return true;
+}
+
 function triggerStrike() {
   if (state !== 'playing' || settingsOpen) return;
+  const item = getSelectedItem();
+  // Bandages are applied with the same action button instead of swung at trees.
+  if (item && item.id === 'bandages') {
+    useBandage();
+    return;
+  }
   // Let a quick second press queue the next jab once the current one is past
   // its impact frame, so alternating punches feel responsive without stacking.
   if (strike.active && strike.time < strike.duration * 0.58) return;
-  const item = getSelectedItem();
   strike.active = true;
   strike.time = 0;
   strike.hitApplied = false;
@@ -220,7 +278,7 @@ function cancelStrike() {
 }
 
 // Inventory slots hold either null or a stack object: { id, count }.
-// Tools stack to one; sticks and stones stack to 100.
+// Tools stack to one, sticks, stones and logs to 100, and bandages to 5.
 function stackMax(itemId) {
   const item = ITEM_DEFS[itemId];
   return item && item.maxStack ? item.maxStack : 1;
@@ -2450,6 +2508,11 @@ const PICKUP_INTERACT_RANGE = 2.65;
 const PICKUP_DEFS = {
   sticks: { itemId: 'sticks', prompt: 'Pick up sticks' },
   stone: { itemId: 'stone', prompt: 'Pick up stone' },
+  bandages: { itemId: 'bandages', prompt: 'Pick up bandages' },
+  axe: { itemId: 'axe', prompt: 'Pick up axe' },
+  pickaxe: { itemId: 'pickaxe', prompt: 'Pick up pickaxe' },
+  knife: { itemId: 'knife', prompt: 'Pick up knife' },
+  bow: { itemId: 'bow', prompt: 'Pick up bow' },
 };
 // Warm field-stone greys: the cool sky fill would turn neutral grey blue.
 const PICKUP_STONE = {
@@ -2461,10 +2524,16 @@ const PICKUP_STONE = {
   moss: [0.30, 0.35, 0.18],
 };
 
-// Two friendly starter pickups sit just ahead of the spawn clearing.
+// Friendly starter pickups sit in the spawn clearing: sticks and stone just
+// ahead, with bandages and the hand tools a few steps further out.
 const STARTER_PICKUPS = [
   { id: 'starter-sticks', kind: 'sticks', x: 0.85, z: -2.05, rotation: 0.65, scale: 1.06, seed: 0.31 },
   { id: 'starter-stone', kind: 'stone', x: -1.15, z: -2.05, rotation: 2.15, scale: 0.98, seed: 0.67 },
+  { id: 'starter-bandages', kind: 'bandages', x: 1.55, z: -3.75, rotation: 0.85, scale: 1.02, seed: 0.44 },
+  { id: 'starter-axe', kind: 'axe', x: -3.05, z: -3.55, rotation: 0.35, scale: 1.0, seed: 0.23 },
+  { id: 'starter-pickaxe', kind: 'pickaxe', x: 3.25, z: -3.45, rotation: -0.55, scale: 1.0, seed: 0.78 },
+  { id: 'starter-knife', kind: 'knife', x: -2.35, z: -5.45, rotation: 1.2, scale: 1.0, seed: 0.56 },
+  { id: 'starter-bow', kind: 'bow', x: 4.35, z: -3.15, rotation: -0.8, scale: 1.0, seed: 0.91 },
 ];
 
 let activePickups = [];
@@ -2507,15 +2576,22 @@ function pickupForCell(cx, cz) {
 
   const forest = sampleForestField(x, z);
   const stickChance = 0.42 + 0.2 * smoothstepRange(0.34, 0.62, forest);
-  const kind = pickupCellHash(cx, cz, 4) < stickChance ? 'sticks' : 'stone';
+  const supplyRoll = pickupCellHash(cx, cz, 8);
+  const kind = supplyRoll < 0.11
+    ? 'bandages'
+    : (pickupCellHash(cx, cz, 4) < stickChance ? 'sticks' : 'stone');
   const sizeRoll = pickupCellHash(cx, cz, 6);
+  let scale;
+  if (kind === 'stone') scale = 0.78 + sizeRoll * 0.24;
+  else if (kind === 'bandages') scale = 0.9 + sizeRoll * 0.22;
+  else scale = 0.92 + sizeRoll * 0.26;
   return {
     id: `pickup-${cx}-${cz}`,
     kind,
     x,
     z,
     rotation: pickupCellHash(cx, cz, 5) * Math.PI * 2,
-    scale: kind === 'stone' ? 0.78 + sizeRoll * 0.24 : 0.92 + sizeRoll * 0.26,
+    scale,
     seed: pickupCellHash(cx, cz, 7),
   };
 }
@@ -2753,13 +2829,154 @@ function pushStonePickup(out, pickup) {
   );
 }
 
+function pickupWorldRig(pickup) {
+  return {
+    c: Math.cos(pickup.rotation),
+    s: Math.sin(pickup.rotation),
+    ox: pickup.x,
+    oy: terrainHeight(pickup.x, pickup.z),
+    oz: pickup.z,
+  };
+}
+
+function pushBandagesPickup(out, pickup) {
+  const s = pickup.scale || 1;
+  const rig = pickupWorldRig(pickup);
+  const origin = [0, 0, 0];
+  const cloth = [0.90, 0.87, 0.79];
+  const clothShade = [0.73, 0.69, 0.60];
+  const clothLight = [0.97, 0.95, 0.88];
+  const red = [0.72, 0.19, 0.14];
+  const frame = rigAxes(0.05, 0.12, 0.04);
+  // A thick roll of linen with wrap bands and a loose strip resting on the grass.
+  pushItemBox(out, rig, origin, frame, 0, 0.095 * s, 0, 0.27 * s, 0.17 * s, 0.18 * s, cloth);
+  pushItemBox(out, rig, origin, frame, -0.085 * s, 0.095 * s, 0.004 * s, 0.105 * s, 0.185 * s, 0.186 * s, clothLight);
+  pushItemBox(out, rig, origin, frame, 0.088 * s, 0.095 * s, 0, 0.1 * s, 0.155 * s, 0.17 * s, clothShade);
+  for (const wrapX of [-0.032, 0.036]) {
+    pushItemBox(out, rig, origin, frame, wrapX * s, 0.095 * s, 0.002 * s, 0.02 * s, 0.188 * s, 0.184 * s, clothShade);
+  }
+  pushItemBox(out, rig, origin, rigAxes(0.02, 0.1, -0.16), 0.02 * s, 0.018 * s, -0.22 * s, 0.11 * s, 0.022 * s, 0.26 * s, cloth);
+  pushItemBox(out, rig, origin, rigAxes(0.02, 0.35, -0.16), 0.075 * s, 0.018 * s, -0.36 * s, 0.095 * s, 0.02 * s, 0.1 * s, clothLight);
+  pushItemBox(out, rig, origin, frame, 0.02 * s, 0.183 * s, 0.01 * s, 0.026 * s, 0.012 * s, 0.085 * s, red);
+  pushItemBox(out, rig, origin, frame, 0.02 * s, 0.183 * s, 0.01 * s, 0.085 * s, 0.012 * s, 0.026 * s, red);
+}
+
+function pushAxePickup(out, pickup) {
+  const s = pickup.scale || 1;
+  const rig = pickupWorldRig(pickup);
+  const origin = [0, 0, 0];
+  const C = BODY_COLORS;
+  const handleFrame = rigAxes(0.02, 0.14, 0.03);
+  pushItemBox(out, rig, origin, handleFrame, 0, 0.055 * s, 0, 0.058 * s, 0.05 * s, 0.7 * s, C.wood);
+  pushItemBox(out, rig, origin, handleFrame, 0.019 * s, 0.066 * s, -0.02 * s, 0.018 * s, 0.026 * s, 0.56 * s, C.woodLight);
+  pushItemBox(out, rig, origin, handleFrame, 0, 0.06 * s, -0.31 * s, 0.066 * s, 0.058 * s, 0.08 * s, C.ropeDark);
+  pushItemBox(out, rig, origin, handleFrame, 0, 0.06 * s, -0.27 * s, 0.062 * s, 0.056 * s, 0.024 * s, C.rope);
+  const headFrame = rigAxes(0.06, 0.14, 0.07);
+  pushItemBox(out, rig, origin, headFrame, -0.02 * s, 0.075 * s, 0.26 * s, 0.17 * s, 0.125 * s, 0.088 * s, C.stoneDark);
+  pushItemBox(out, rig, origin, headFrame, -0.125 * s, 0.078 * s, 0.265 * s, 0.13 * s, 0.155 * s, 0.07 * s, C.stone);
+  pushItemBox(out, rig, origin, headFrame, -0.205 * s, 0.08 * s, 0.27 * s, 0.072 * s, 0.175 * s, 0.05 * s, C.stoneLight);
+  pushItemBox(out, rig, origin, headFrame, -0.25 * s, 0.08 * s, 0.272 * s, 0.026 * s, 0.16 * s, 0.03 * s, C.edge, 0.06);
+  pushItemBox(out, rig, origin, headFrame, 0.072 * s, 0.072 * s, 0.255 * s, 0.062 * s, 0.09 * s, 0.072 * s, C.stoneLight);
+  pushItemBox(out, rig, origin, handleFrame, 0, 0.065 * s, 0.25 * s, 0.072 * s, 0.065 * s, 0.038 * s, C.rope);
+  pushItemBox(out, rig, origin, handleFrame, 0, 0.065 * s, 0.29 * s, 0.072 * s, 0.065 * s, 0.038 * s, C.ropeDark);
+}
+
+function pushPickaxePickup(out, pickup) {
+  const s = pickup.scale || 1;
+  const rig = pickupWorldRig(pickup);
+  const origin = [0, 0, 0];
+  const C = BODY_COLORS;
+  const handleFrame = rigAxes(0.02, 0.16, 0.03);
+  pushItemBox(out, rig, origin, handleFrame, 0, 0.055 * s, 0, 0.058 * s, 0.05 * s, 0.72 * s, C.wood);
+  pushItemBox(out, rig, origin, handleFrame, 0.019 * s, 0.066 * s, -0.01 * s, 0.018 * s, 0.026 * s, 0.58 * s, C.woodLight);
+  pushItemBox(out, rig, origin, handleFrame, 0, 0.06 * s, -0.32 * s, 0.066 * s, 0.058 * s, 0.08 * s, C.ropeDark);
+  const headFrame = rigAxes(0.05, 0.16, 0.05);
+  pushItemBox(out, rig, origin, headFrame, 0, 0.078 * s, 0.27 * s, 0.12 * s, 0.115 * s, 0.084 * s, C.stoneDark);
+  for (const side of [-1, 1]) {
+    pushItemBox(out, rig, origin, headFrame, side * 0.095 * s, 0.076 * s, 0.268 * s, 0.115 * s, 0.1 * s, 0.072 * s, C.stone);
+    pushItemBox(out, rig, origin, headFrame, side * 0.165 * s, 0.07 * s, 0.264 * s, 0.09 * s, 0.088 * s, 0.058 * s, C.stoneLight);
+    pushItemBox(out, rig, origin, headFrame, side * 0.225 * s, 0.058 * s, 0.262 * s, 0.064 * s, 0.072 * s, 0.046 * s, C.stone);
+    pushItemBox(out, rig, origin, headFrame, side * 0.275 * s, 0.04 * s, 0.26 * s, 0.036 * s, 0.058 * s, 0.032 * s, C.edge, 0.06);
+  }
+  pushItemBox(out, rig, origin, handleFrame, 0, 0.065 * s, 0.245 * s, 0.074 * s, 0.068 * s, 0.038 * s, C.rope);
+  pushItemBox(out, rig, origin, handleFrame, 0, 0.065 * s, 0.29 * s, 0.074 * s, 0.068 * s, 0.038 * s, C.ropeDark);
+}
+
+function pushKnifePickup(out, pickup) {
+  const s = pickup.scale || 1;
+  const rig = pickupWorldRig(pickup);
+  const origin = [0, 0, 0];
+  const C = BODY_COLORS;
+  const frame = rigAxes(0.01, 0.18, 0.03);
+  pushItemBox(out, rig, origin, frame, 0, 0.046 * s, -0.06 * s, 0.052 * s, 0.046 * s, 0.2 * s, C.ropeDark);
+  pushItemBox(out, rig, origin, frame, 0, 0.048 * s, -0.17 * s, 0.058 * s, 0.054 * s, 0.046 * s, C.woodDark);
+  for (const wrapZ of [-0.13, -0.085, -0.04]) {
+    pushItemBox(out, rig, origin, frame, 0, 0.05 * s, wrapZ * s, 0.058 * s, 0.054 * s, 0.022 * s, C.rope);
+  }
+  pushItemBox(out, rig, origin, frame, 0, 0.05 * s, 0.068 * s, 0.13 * s, 0.048 * s, 0.032 * s, C.woodDark);
+  pushItemBox(out, rig, origin, frame, 0, 0.05 * s, 0.16 * s, 0.078 * s, 0.036 * s, 0.16 * s, C.stone);
+  pushItemBox(out, rig, origin, frame, 0, 0.052 * s, 0.24 * s, 0.062 * s, 0.032 * s, 0.09 * s, C.stoneLight);
+  pushItemBox(out, rig, origin, frame, -0.004 * s, 0.05 * s, 0.3 * s, 0.036 * s, 0.026 * s, 0.065 * s, C.edge, 0.06);
+  pushItemBox(out, rig, origin, frame, 0.032 * s, 0.055 * s, 0.19 * s, 0.012 * s, 0.016 * s, 0.2 * s, C.edge, 0.03);
+}
+
+function pushBowPickup(out, pickup) {
+  const s = pickup.scale || 1;
+  const x = pickup.x;
+  const z = pickup.z;
+  const baseY = terrainHeight(x, z);
+  const yaw = pickup.rotation;
+  const c = Math.cos(yaw);
+  const sn = Math.sin(yaw);
+  const local = (lx, ly, lz) => [
+    x + (c * lx - sn * lz) * s,
+    baseY + ly * s,
+    z + (sn * lx + c * lz) * s,
+  ];
+  const C = BODY_COLORS;
+  const identity = { c: 1, s: 0, ox: 0, oy: 0, oz: 0 };
+  const steps = 16;
+  let prev = null;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const lx = 0.145 * (1 - Math.sin(Math.PI * t));
+    const lz = -0.44 + 0.88 * t;
+    const point = local(lx, 0.06, lz);
+    if (prev) {
+      const i0 = i - 1;
+      const color = i0 === 0 || i === steps ? C.woodDark : (i0 % 3 === 0 ? C.woodLight : C.wood);
+      pushRigSegment(out, identity, prev, point, 0.032 * s, 0.038 * s, color);
+    }
+    prev = point;
+  }
+  pushRigSegment(
+    out, identity,
+    local(0.145, 0.062, -0.44),
+    local(0.145, 0.062, 0.44),
+    0.012 * s, 0.012 * s, [0.86, 0.82, 0.72],
+  );
+  const rig = pickupWorldRig(pickup);
+  const origin = [0, 0, 0];
+  const gripFrame = rigAxes(0, 0, 0);
+  pushItemBox(out, rig, origin, gripFrame, 0, 0.064 * s, -0.036 * s, 0.058 * s, 0.056 * s, 0.052 * s, C.ropeDark);
+  pushItemBox(out, rig, origin, gripFrame, 0, 0.064 * s, 0.038 * s, 0.058 * s, 0.056 * s, 0.052 * s, C.rope);
+}
+
 function buildPickupInstances() {
   const out = [];
   for (let i = 0; i < activePickups.length; i++) {
     const pickup = activePickups[i];
     if (collectedPickups.has(pickup.id)) continue;
-    if (pickup.kind === 'sticks') pushSticksPickup(out, pickup);
-    else pushStonePickup(out, pickup);
+    switch (pickup.kind) {
+      case 'sticks': pushSticksPickup(out, pickup); break;
+      case 'stone': pushStonePickup(out, pickup); break;
+      case 'bandages': pushBandagesPickup(out, pickup); break;
+      case 'axe': pushAxePickup(out, pickup); break;
+      case 'pickaxe': pushPickaxePickup(out, pickup); break;
+      case 'knife': pushKnifePickup(out, pickup); break;
+      case 'bow': pushBowPickup(out, pickup); break;
+      default: break;
+    }
   }
   return new Float32Array(out);
 }
@@ -3739,6 +3956,7 @@ function solveLegIK(hip, forwardOffset, lift, side) {
 // the 0..1 wind-up and strike weights for the tool-swing animation.
 function pushHeldItem(out, rig, itemId, grip, fore, time, swing = null) {
   const C = BODY_COLORS;
+  const localRig = { c: 1, s: 0, ox: 0, oy: 0, oz: 0 };
   const sway = reduceMotion
     ? 0
     : Math.sin(time * 1.3) * 0.006 + Math.sin(player.bobPhase) * 0.014 * clamp(player.strideAmount, 0, 1.2);
@@ -3834,6 +4052,58 @@ function pushHeldItem(out, rig, itemId, grip, fore, time, swing = null) {
     pushItemBox(out, rig, origin, frame, -0.003, 0.274, 0.006, 0.04, 0.068, 0.019, C.stoneLight);
     pushItemBox(out, rig, origin, frame, -0.006, 0.316, 0.008, 0.022, 0.05, 0.016, C.edge, 0.06);
     pushItemBox(out, rig, origin, frame, 0.027, 0.2, 0.012, 0.007, 0.19, 0.01, C.edge, 0.03);
+    return;
+  }
+
+  if (itemId === 'bow') {
+    const frame = rigAxes(
+      -0.06 + sway * 0.3 + wind * 0.2 - ext * 0.34,
+      0.22 + sway * 0.2 + wind * 0.05 - ext * 0.12,
+      0.04 + sway * 0.6 + wind * 0.16 - ext * 0.3,
+    );
+    const points = [];
+    const steps = 14;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const lx = 0.19 * (1 - Math.sin(Math.PI * t));
+      const ly = -0.42 + t * 0.84;
+      points.push(rigFramePoint(origin, frame, lx, ly, 0));
+    }
+    for (let i = 0; i < steps; i++) {
+      const color = i === 0 || i === steps - 1 ? C.woodDark : (i % 3 === 0 ? C.woodLight : C.wood);
+      pushRigSegment(out, localRig, points[i], points[i + 1], 0.032, 0.04, color);
+    }
+    // Taut cord runs between the two tips on the archer's side of the stave.
+    const topTip = rigFramePoint(origin, frame, 0.19, 0.42, 0);
+    const bottomTip = rigFramePoint(origin, frame, 0.19, -0.42, 0);
+    pushRigSegment(out, localRig, topTip, bottomTip, 0.013, 0.015, [0.92, 0.88, 0.78]);
+    // Leather grip wraps around the centre of the stave.
+    pushItemBox(out, localRig, origin, frame, 0, 0, 0, 0.06, 0.18, 0.056, C.ropeDark);
+    pushItemBox(out, localRig, origin, frame, 0, 0.038, 0, 0.064, 0.02, 0.06, C.rope);
+    pushItemBox(out, localRig, origin, frame, 0, -0.038, 0, 0.064, 0.02, 0.06, C.rope);
+    return;
+  }
+
+  if (itemId === 'bandages') {
+    const frame = rigAxes(
+      -0.26 + sway * 0.35 + wind * 0.45 - ext * 0.7,
+      0.16 + sway * 0.2,
+      0.54 + sway + wind * 0.12 - ext * 0.2,
+    );
+    const cloth = [0.90, 0.87, 0.79];
+    const clothShade = [0.74, 0.70, 0.61];
+    const clothLight = [0.97, 0.95, 0.88];
+    const red = [0.72, 0.19, 0.14];
+    pushItemBox(out, localRig, origin, frame, 0, 0.06, 0, 0.19, 0.145, 0.15, cloth);
+    pushItemBox(out, localRig, origin, frame, -0.055, 0.06, 0.004, 0.085, 0.16, 0.158, clothLight);
+    pushItemBox(out, localRig, origin, frame, 0.062, 0.06, 0, 0.072, 0.134, 0.142, clothShade);
+    for (const wrapX of [-0.03, 0.024]) {
+      pushItemBox(out, localRig, origin, frame, wrapX, 0.06, 0.002, 0.014, 0.162, 0.154, clothShade);
+    }
+    pushItemBox(out, localRig, origin, frame, 0.008, 0.06, 0.08, 0.024, 0.08, 0.012, red);
+    pushItemBox(out, localRig, origin, frame, 0.008, 0.06, 0.08, 0.078, 0.026, 0.012, red);
+    pushItemBox(out, localRig, origin, frame, 0.072, -0.052, 0.026, 0.048, 0.17, 0.022, cloth);
+    pushItemBox(out, localRig, origin, frame, 0.088, -0.132, 0.03, 0.07, 0.045, 0.02, clothLight);
     return;
   }
 
@@ -4098,6 +4368,9 @@ function buildBodyInstances(pose, tanHalfFov, aspect, now) {
         if (heldId === 'knife') {
           windSx = 0.44; windSy = -0.56; windDepth = 0.42;
           hitSx = 0.07; hitSy = -0.2; hitDepth = 0.8;
+        } else if (heldId === 'bow') {
+          windSx = 0.38; windSy = -0.34; windDepth = 0.48;
+          hitSx = 0.25; hitSy = -0.52; hitDepth = 0.72;
         } else {
           windSx = 0.46; windSy = -0.18; windDepth = 0.44;
           hitSx = 0.13; hitSy = -0.52; hitDepth = 0.72;
