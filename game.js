@@ -1098,9 +1098,10 @@ precision highp float;
 
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
-layout(location = 2) in vec4 aColor; // rgb + foliage mask (alpha)
+layout(location = 2) in vec4 aColor; // rgb tint/base colour + kind (0 bark, 1 needle card)
 layout(location = 3) in vec3 aInstancePos;
 layout(location = 4) in vec4 aInstance; // height scale, width scale, rotation, tint bias
+layout(location = 5) in vec4 aPart; // atlas uv, canopy shade, variation
 
 uniform mat4 uViewProj;
 uniform vec3 uCamPos;
@@ -1117,9 +1118,12 @@ uniform vec3 uGlowTint;
 
 out vec3 vNormal;
 out vec3 vColor;
+out vec2 vUv;
+out float vKind;
+out float vShade;
+out float vVar;
 out vec3 vWorld;
 out vec3 vLocal;
-out float vFoliage;
 out vec3 vFogColor;
 out float vFog;
 
@@ -1134,10 +1138,12 @@ void main() {
   vec3 rotated = vec3(local.x * c - local.z * s, local.y, local.x * s + local.z * c);
   vec3 world = aInstancePos + rotated;
 
-  // Gentle sway of the upper crown.
+  // Gentle sway of the crown; outer boughs move a touch more than the trunk.
   float phase = aInstancePos.x * 0.37 + aInstancePos.z * 0.29;
   float gust = sin(uTime * 0.62 + phase) * 0.65 + sin(uTime * 1.15 + phase * 1.7) * 0.35;
-  float swayAmt = pow(max(aPos.y, 0.0), 2.0) * scale * 0.035 * uWind;
+  float radial = length(aPos.xz);
+  float windWeight = pow(max(aPos.y, 0.0), 2.0) * 0.85 + radial * 0.40;
+  float swayAmt = windWeight * scale * 0.028 * uWind;
   world.xz += uWindDir * (gust * swayAmt);
   world.xz += vec2(-uWindDir.y, uWindDir.x) * (sin(uTime * 0.9 + phase * 1.3) * 0.35 * swayAmt);
 
@@ -1146,15 +1152,20 @@ void main() {
   vNormal = vec3(aNormal.x * c - aNormal.z * s, aNormal.y, aNormal.x * s + aNormal.z * c);
   vWorld = world;
   vLocal = aPos;
-  vFoliage = aColor.a;
+  vColor = aColor.rgb;
+  vKind = aColor.a;
+  vUv = aPart.xy;
+  vShade = aPart.z;
+  vVar = aPart.w;
 
   // Per-tree foliage tint: cool blue-green through warm olive.
-  vec3 cool = vec3(0.88, 1.0, 1.04);
-  vec3 warm = vec3(1.14, 1.03, 0.82);
-  vec3 foliageTint = mix(cool, warm, tintBias * 0.5 + 0.5);
-  foliageTint *= 0.92 + 0.16 * fract(tintBias * 7.31 + 0.5);
-  vec3 tint = mix(vec3(1.0), foliageTint, aColor.a);
-  vColor = aColor.rgb * tint;
+  if (aColor.a > 0.5) {
+    vec3 cool = vec3(0.88, 1.0, 1.04);
+    vec3 warm = vec3(1.12, 1.02, 0.84);
+    vec3 foliageTint = mix(cool, warm, tintBias * 0.5 + 0.5);
+    foliageTint *= 0.90 + 0.20 * fract(tintBias * 7.31 + 0.5);
+    vColor = aColor.rgb * foliageTint;
+  }
 
   // Haze, with an extra fade at the edge of the generated forest.
   vec2 toTree = world.xz - uCamPos.xz;
@@ -1174,9 +1185,12 @@ precision highp float;
 
 in vec3 vNormal;
 in vec3 vColor;
+in vec2 vUv;
+in float vKind;
+in float vShade;
+in float vVar;
 in vec3 vWorld;
 in vec3 vLocal;
-in float vFoliage;
 in vec3 vFogColor;
 in float vFog;
 
@@ -1184,6 +1198,7 @@ uniform vec3 uCamPos;
 uniform vec3 uLightDir;
 uniform vec3 uKeyColor;
 uniform vec3 uAmbientColor;
+uniform sampler2D uFoliageTex;
 out vec4 outColor;
 
 float hash21(vec2 p) {
@@ -1222,53 +1237,70 @@ float fbm3(vec3 p) {
 }
 
 void main() {
-  vec3 n = normalize(vNormal);
-  vec3 toCam = uCamPos - vWorld;
-  float camDist = length(toCam);
-  // Soft two-sided lighting: flip the normal toward the viewer so the
-  // undersides of drooping boughs stay visible and shaded.
-  if (dot(n, toCam) < 0.0) n = -n;
+  vec3 toCamV = uCamPos - vWorld;
+  float camDist = length(toCamV);
+  vec3 toCam = toCamV / max(camDist, 1e-4);
+  vec3 col;
 
-  // Procedural surface texture. Detail fades with distance so far trees stay
-  // clean instead of shimmering into noise.
-  float detail = clamp(1.0 - (camDist - 12.0) / 92.0, 0.0, 1.0);
-  float foliage = smoothstep(0.35, 0.65, vFoliage);
-  float angle = atan(vLocal.z, vLocal.x);
+  if (vKind > 0.5) {
+    // Needle boughs: alpha-cut painted sprays, two-sided and airy.
+    vec4 spray = texture(uFoliageTex, vUv);
+    // Distant trees retain their soft silhouette instead of thinning away.
+    float cutoff = mix(0.34, 0.05, smoothstep(18.0, 95.0, camDist));
+    if (spray.a < cutoff) discard;
 
-  // Bark: long vertical plates and furrows, fine grain, damp moss at the foot.
-  vec3 barkP = vec3(vLocal.x * 95.0, vLocal.y * 13.0, vLocal.z * 95.0);
-  float ridges = fbm3(barkP);
-  float fineBark = vnoise3(barkP * vec3(2.7, 2.2, 2.7) + 3.1);
-  float barkTone = mix(0.60, 1.24, smoothstep(0.26, 0.74, ridges)) * mix(0.82, 1.16, fineBark);
-  vec3 barkCol = vColor * mix(1.0, barkTone, detail);
-  float mossMask = smoothstep(0.34, 0.0, vLocal.y) * smoothstep(0.4, 0.78, fbm3(vec3(vLocal.x * 34.0 + 5.0, vLocal.y * 16.0, vLocal.z * 34.0)));
-  barkCol = mix(barkCol, vec3(0.17, 0.25, 0.105), mossMask * 0.55 * detail);
-  barkCol *= mix(0.76, 1.0, smoothstep(-0.02, 0.24, vLocal.y));
+    vec3 albedo = spray.rgb * vColor * vShade;
+    albedo *= 0.93 + 0.14 * vVar;
+    albedo *= mix(vec3(0.94, 0.99, 1.0), vec3(1.06, 1.02, 0.92), clamp(vVar * 0.5 + 0.5, 0.0, 1.0));
+    // Sun-warmed outer tips; shadowed inner boughs stay cool and deep.
+    albedo *= mix(vec3(1.02, 1.0, 0.98), vec3(1.13, 1.06, 0.84), smoothstep(0.92, 1.28, vShade));
 
-  // Needles: clustered tufts, fine needle grain and radiating frond streaks
-  // that differ from tree to tree via the world offset.
-  vec3 needleP = vec3(vLocal.x, vLocal.y * 0.82, vLocal.z) * 88.0 + vWorld.yzx * 2.3;
-  float clump = fbm3(needleP);
-  float needles = vnoise3(needleP * 2.45 + 17.3);
-  float frond = sin(angle * 26.0 + vLocal.y * 46.0 + clump * 5.2) * 0.5 + 0.5;
-  float needleTone = mix(0.68, 1.26, clump) * mix(0.86, 1.16, needles) * mix(0.92, 1.08, frond);
-  vec3 foliageCol = vColor * mix(1.0, needleTone, detail);
-  float tipGlow = smoothstep(0.58, 0.92, clump) * smoothstep(0.32, 0.88, needles);
-  foliageCol += vec3(0.06, 0.085, 0.03) * tipGlow * detail;
+    vec3 n = normalize(vNormal);
+    float ndl = dot(n, uLightDir);
+    // Thin sprays scatter light from both faces; keep a soft wrap and add a
+    // warm glow when looking toward the sun through the needles.
+    float wrap = ndl * 0.5 + 0.5;
+    float sky = n.y * 0.5 + 0.5;
+    float key = 0.10 + 0.80 * wrap;
+    float fill = 0.29 + 0.24 * sky;
+    vec3 lit = albedo * (key * uKeyColor + fill * uAmbientColor);
+    float back = pow(max(dot(-toCam, uLightDir), 0.0), 3.0);
+    lit += albedo * uKeyColor * vec3(0.20, 0.20, 0.10) * back * (0.45 + 0.55 * vShade);
 
-  vec3 baseCol = mix(barkCol, foliageCol, foliage);
+    // Keep the deep interior of the crown darker than the lit outer boughs.
+    float depth = smoothstep(0.18, 1.02, vShade);
+    lit *= mix(0.62, 1.08, depth);
+    col = lit;
+  } else {
+    // Trunk and bare lower limbs: furrowed, flaking bark.
+    float detail = clamp(1.0 - (camDist - 12.0) / 92.0, 0.0, 1.0);
+    vec3 n = normalize(vNormal);
+    if (dot(n, toCam) < 0.0) n = -n;
 
-  float ndl = max(dot(n, uLightDir), 0.0);
-  float sky = n.y * 0.5 + 0.5;
-  float key = ndl * 0.74 + 0.12;
-  float fill = 0.4 + 0.22 * sky;
-  vec3 lit = baseCol * (key * uKeyColor + fill * uAmbientColor);
-  lit += baseCol * uKeyColor * vec3(0.09, 0.085, 0.06) * pow(ndl, 2.0);
-  // A little light bleeds through thin needle clusters when the sun is behind.
-  float back = max(dot(-n, uLightDir), 0.0);
-  lit += foliageCol * uKeyColor * vec3(0.15, 0.18, 0.09) * pow(back, 2.0) * (0.5 + 0.5 * clump);
+    vec3 barkP = vec3(vLocal.x, vLocal.y * 0.55, vLocal.z);
+    float ridges = fbm3(barkP * 62.0);
+    float plates = vnoise3(barkP * 21.0 + 5.3);
+    float fine = vnoise3(vec3(vLocal.x * 190.0, vLocal.y * 46.0, vLocal.z * 190.0) + 3.1);
+    float ridgeMix = ridges * 0.62 + plates * 0.38;
+    float barkTone = mix(0.44, 1.32, smoothstep(0.26, 0.72, ridgeMix)) * mix(0.84, 1.14, fine);
+    barkTone = mix(1.0, barkTone, detail);
+    vec3 barkCol = vColor * barkTone * vShade;
+    float crevice = smoothstep(0.46, 0.24, ridgeMix) * detail;
+    barkCol = mix(barkCol, vec3(0.10, 0.10, 0.085), crevice * 0.25);
+    float mossMask = smoothstep(0.11, 0.0, vLocal.y)
+      * smoothstep(0.48, 0.80, fbm3(vec3(vLocal.x * 30.0 + 5.0, vLocal.y * 15.0, vLocal.z * 30.0)));
+    barkCol = mix(barkCol, vec3(0.17, 0.21, 0.10), mossMask * 0.34 * detail);
 
-  vec3 col = clamp(mix(lit, vFogColor, vFog), 0.0, 1.0);
+    float ndl = max(dot(n, uLightDir), 0.0);
+    float sky = n.y * 0.5 + 0.5;
+    float key = ndl * 0.76 + 0.13;
+    float fill = 0.40 + 0.22 * sky;
+    vec3 lit = barkCol * (key * uKeyColor + fill * uAmbientColor);
+    lit += barkCol * uKeyColor * vec3(0.10, 0.085, 0.06) * pow(ndl, 2.0);
+    col = lit;
+  }
+
+  col = clamp(mix(col, vFogColor, vFog), 0.0, 1.0);
   float dither = (hash21(gl_FragCoord.xy) - 0.5) / 255.0;
   outColor = vec4(col + dither, 1.0);
 }
@@ -1754,50 +1786,289 @@ function resolveTreeCollisions() {
    Spruce geometry & ground mesh
    -------------------------------------------------------------------------- */
 
+/* --------------------------------------------------------------------------
+   Spruce foliage atlas — painted needle sprays on a transparent canvas.
+   Four variants share one 1024px atlas; each cell holds a feathery bough seen
+   from above with a woody stem, fanned branchlets, combed needles and dark
+   inner shading so the cards read as layered foliage instead of flat cones.
+   -------------------------------------------------------------------------- */
+
+function createSpruceFoliageTexture(gl, aniso) {
+  const SIZE = 1024;
+  const CELL = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = SIZE;
+  canvas.height = SIZE;
+  const ctx = canvas.getContext('2d');
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // Deep forest green through warm sunlit olive.
+  const palette = [
+    [14, 28, 17], [19, 36, 20], [25, 45, 23], [32, 54, 27],
+    [42, 66, 32], [54, 80, 38], [71, 95, 44], [95, 114, 54],
+    [119, 134, 67],
+  ];
+  const variants = [
+    { seed: 0x1a2b3c, spread: 1.0, phase: 0.4, warm: 0.02 },
+    { seed: 0x7f4a12, spread: 0.95, phase: 1.7, warm: 0.06 },
+    { seed: 0x55c3e1, spread: 1.05, phase: 2.9, warm: -0.01 },
+    { seed: 0x9e3779, spread: 0.91, phase: 4.1, warm: 0.04 },
+  ];
+
+  const clamp01 = (v) => Math.max(0, Math.min(1, v));
+
+  function drawSpray(ox, oy, variant) {
+    const rng = mulberry32(variant.seed);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(ox, oy, CELL, CELL);
+    ctx.clip();
+    ctx.translate(ox, oy);
+
+    const mainY = (t) => 256
+      + Math.sin(t * 3.3 + variant.phase) * 7.5
+      + Math.sin(t * 7.3 + variant.phase * 2.1) * 2.2;
+    const mainAt = (t) => {
+      const x = 10 + 492 * t;
+      const eps = 0.004;
+      const y0 = mainY(Math.max(0, t - eps));
+      const y1 = mainY(Math.min(1, t + eps));
+      return { x, y: mainY(t), ang: Math.atan2(y1 - y0, 492 * (Math.min(1, t + eps) - Math.max(0, t - eps))) };
+    };
+
+    const buildTwig = (x0, y0, ang0, len, curve, steps) => {
+      const pts = [];
+      let x = x0, y = y0;
+      for (let i = 0; i <= steps; i++) {
+        pts.push([x, y]);
+        const u = i / steps;
+        const a = ang0 + curve * u;
+        x += (Math.cos(a) * len) / steps;
+        y += (Math.sin(a) * len) / steps;
+      }
+      return pts;
+    };
+
+    const twigs = [];
+
+    // Main woody stem, base (left) to tip (right).
+    const mainPts = [];
+    for (let i = 0; i <= 16; i++) mainPts.push([10 + 492 * (i / 16), mainY(i / 16)]);
+    twigs.push({ pts: mainPts, kind: 0, w0: 4.6, w1: 1.5, tone: 0.42 });
+
+    // Side boughs fanning to both sides of the stem.
+    let side = -1;
+    for (let t = 0.055; t < 0.945; t += 0.033 + rng() * 0.02) {
+      side = -side;
+      const base = mainAt(t);
+      const env = Math.pow(Math.sin(Math.PI * clamp01(t)), 0.54);
+      const len = env * (222 + rng() * 42) * variant.spread;
+      if (len < 26) continue;
+      const ang0 = base.ang + side * (0.82 + rng() * 0.36);
+      const curve = -side * (0.24 + rng() * 0.26);
+      const pts = buildTwig(base.x, base.y, ang0, len, curve, 6);
+      const tone = clamp01(0.40 + (rng() - 0.5) * 0.38 + variant.warm + t * 0.10);
+      twigs.push({ pts, kind: 1, w0: 2.15, w1: 0.72, tone, len });
+
+      // Feathery tertiary twiglets off each bough.
+      const count = 3 + (rng() < 0.45 ? 1 : 0);
+      for (let k = 0; k < count; k++) {
+        const s = 0.24 + (k + rng() * 0.45) / count * 0.66;
+        const fi = clamp01(s) * (pts.length - 1);
+        const i0 = Math.min(pts.length - 2, Math.floor(fi));
+        const fu = fi - i0;
+        const px = pts[i0][0] + (pts[i0 + 1][0] - pts[i0][0]) * fu;
+        const py = pts[i0][1] + (pts[i0 + 1][1] - pts[i0][1]) * fu;
+        const tang = Math.atan2(pts[i0 + 1][1] - pts[i0][1], pts[i0 + 1][0] - pts[i0][0]);
+        const sgn = ((k + (side > 0 ? 0 : 1)) % 2 === 0) ? 1 : -1;
+        const tAng = tang + sgn * (0.58 + rng() * 0.36);
+        const tLen = len * (0.22 + rng() * 0.17) * (1.04 - s * 0.25);
+        const tPts = buildTwig(px, py, tAng, tLen, -sgn * (0.15 + rng() * 0.22), 4);
+        const tTone = clamp01(tone + (rng() - 0.5) * 0.24 + 0.04);
+        twigs.push({ pts: tPts, kind: 2, w0: 1.25, w1: 0.55, tone: tTone, len: tLen });
+      }
+    }
+
+    // Soft dark underlay so mip levels keep a dense silhouette.
+    for (const twig of twigs) {
+      ctx.strokeStyle = 'rgba(21, 36, 21, 0.34)';
+      ctx.lineWidth = twig.kind === 0 ? 10 : twig.kind === 1 ? 4.6 : 3.0;
+      ctx.beginPath();
+      ctx.moveTo(twig.pts[0][0], twig.pts[0][1]);
+      for (let i = 1; i < twig.pts.length; i++) ctx.lineTo(twig.pts[i][0], twig.pts[i][1]);
+      ctx.stroke();
+    }
+
+    // Woody / green-brown twig strokes, tapering toward each tip.
+    for (const twig of twigs) {
+      const pts = twig.pts;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const u = i / (pts.length - 1);
+        const w = twig.w0 + (twig.w1 - twig.w0) * u;
+        const alpha = twig.kind === 0 ? 0.96 : twig.kind === 1 ? 0.88 : 0.8;
+        const r = twig.kind === 0 ? 58 : 45;
+        const g = twig.kind === 0 ? 46 : 49;
+        const b = twig.kind === 0 ? 31 : 29;
+        ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${alpha})`;
+        ctx.lineWidth = w;
+        ctx.beginPath();
+        ctx.moveTo(pts[i][0], pts[i][1]);
+        ctx.lineTo(pts[i + 1][0], pts[i + 1][1]);
+        ctx.stroke();
+      }
+    }
+
+    // Needles: fine strokes combed forward along every twig.
+    const drawNeedles = (twig, spacing, scale) => {
+      const pts = twig.pts;
+      const pushNeedle = (x, y, ang, toneBase) => {
+        for (const sgn of [-1, 1]) {
+          if (rng() < 0.08) continue;
+          const a = ang + sgn * (0.62 + rng() * 0.58);
+          const nl = (6.4 + rng() * 7.0) * scale;
+          const x2 = x + Math.cos(a) * nl;
+          const y2 = y + Math.sin(a) * nl;
+          const tone = clamp01(toneBase + (rng() - 0.5) * 0.48);
+          let idx = Math.round(tone * (palette.length - 1) + (rng() * 1.5 - 0.75));
+          if (rng() < 0.09) idx += 2;
+          idx = Math.max(0, Math.min(palette.length - 1, idx));
+          const c = palette[idx];
+          ctx.strokeStyle = `rgba(${c[0]}, ${c[1]}, ${c[2]}, 0.94)`;
+          ctx.lineWidth = 1.05 + rng() * 0.78;
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+        }
+      };
+      for (let i = 0; i < pts.length - 1; i++) {
+        const x0 = pts[i][0], y0 = pts[i][1];
+        const dx = pts[i + 1][0] - x0, dy = pts[i + 1][1] - y0;
+        const segLen = Math.hypot(dx, dy);
+        if (segLen < 0.5) continue;
+        const ang = Math.atan2(dy, dx);
+        const along = 0.35 + rng() * spacing;
+        for (let d = along; d < segLen; d += spacing * (0.82 + rng() * 0.36)) {
+          const u = d / segLen;
+          pushNeedle(x0 + dx * u, y0 + dy * u, ang, twig.tone);
+        }
+      }
+      // Brighter tuft at the tip.
+      const last = pts[pts.length - 1];
+      const prev = pts[pts.length - 2];
+      const tipAng = Math.atan2(last[1] - prev[1], last[0] - prev[0]);
+      for (let k = 0; k < 4; k++) {
+        const a = tipAng + (rng() - 0.5) * 0.9;
+        const nl = (8 + rng() * 7) * scale;
+        const tone = clamp01(twig.tone + 0.18 + rng() * 0.22);
+        const c = palette[Math.min(palette.length - 1, Math.round(tone * (palette.length - 1)))];
+        ctx.strokeStyle = `rgba(${c[0]}, ${c[1]}, ${c[2]}, 0.94)`;
+        ctx.lineWidth = 1.1 + rng() * 0.6;
+        ctx.beginPath();
+        ctx.moveTo(last[0], last[1]);
+        ctx.lineTo(last[0] + Math.cos(a) * nl, last[1] + Math.sin(a) * nl);
+        ctx.stroke();
+      }
+    };
+
+    for (const twig of twigs) {
+      if (twig.kind === 0) drawNeedles(twig, 2.25, 1.14);
+      else if (twig.kind === 1) drawNeedles(twig, 2.5, 1.0);
+      else drawNeedles(twig, 2.7, 0.88);
+    }
+
+    ctx.restore();
+  }
+
+  for (let i = 0; i < variants.length; i++) {
+    drawSpray((i % 2) * CELL, Math.floor(i / 2) * CELL, variants[i]);
+  }
+
+  const texture = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  if (aniso) {
+    const samples = anisotropySamples(gl, aniso);
+    gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, samples);
+  }
+  gl.bindTexture(gl.TEXTURE_2D, null);
+  return texture;
+}
+
+/* --------------------------------------------------------------------------
+   Spruce geometry & ground mesh
+   The crown is built from individual drooping bough cards arranged in loose
+   whorls around a bare, flared lower trunk, so the silhouette is open, ragged
+   and asymmetric like a real Norway spruce instead of a solid cone.
+   -------------------------------------------------------------------------- */
+
 function buildSpruceGeometry() {
   const positions = [];
   const normals = [];
   const colors = [];
+  const parts = [];
   const indices = [];
+  const clamp01 = (v) => Math.max(0, Math.min(1, v));
   const mix = (a, b, t) => a + (b - a) * t;
+  const smooth = (a, b, x) => {
+    const t = clamp01((x - a) / (b - a));
+    return t * t * (3 - 2 * t);
+  };
 
-  const pushVertex = (x, y, z, nx, ny, nz, r, g, b, foliage) => {
+  const pushVertex = (x, y, z, nx, ny, nz, r, g, b, kind, u, v, shade, variation) => {
+    const len = Math.hypot(nx, ny, nz) || 1;
     positions.push(x, y, z);
-    normals.push(nx, ny, nz);
-    colors.push(r, g, b, foliage);
+    normals.push(nx / len, ny / len, nz / len);
+    colors.push(r, g, b, kind);
+    parts.push(u, v, shade, variation);
     return positions.length / 3 - 1;
   };
 
-  // Trunk: tapered eight-sided stem with a flared root collar, mossy base and
-  // per-facet tone jitter so the bark shader has varied colour to build on.
-  const trunkSides = 8;
+  // ----- Trunk: flared, buttressed base and a bare, dark-brown lower stem -----
+  const trunkSides = 12;
   const trunkRings = [
-    { y: -0.06, r: 0.052, moss: 0.5, tone: 0.74, flare: 0.4 },
-    { y: 0.035, r: 0.04, moss: 0.36, tone: 0.82, flare: 0.3 },
-    { y: 0.16, r: 0.03, moss: 0.18, tone: 0.9, flare: 0.2 },
-    { y: 0.45, r: 0.022, moss: 0.05, tone: 0.98, flare: 0.16 },
-    { y: 0.72, r: 0.015, moss: 0.0, tone: 0.94, flare: 0.14 },
-    { y: 0.96, r: 0.006, moss: 0.0, tone: 0.9, flare: 0.12 },
+    { y: -0.055, r: 0.063, flare: 1.0, tone: 0.66, moss: 0.26 },
+    { y: 0.005, r: 0.051, flare: 0.28, tone: 0.76, moss: 0.18 },
+    { y: 0.075, r: 0.0445, flare: 0.09, tone: 0.86, moss: 0.09 },
+    { y: 0.16, r: 0.040, flare: 0.03, tone: 0.93, moss: 0.03 },
+    { y: 0.30, r: 0.0335, flare: 0.0, tone: 0.94, moss: 0.0 },
+    { y: 0.46, r: 0.0275, flare: 0.0, tone: 0.92, moss: 0.0 },
+    { y: 0.62, r: 0.0215, flare: 0.0, tone: 0.90, moss: 0.0 },
+    { y: 0.78, r: 0.0145, flare: 0.0, tone: 0.88, moss: 0.0 },
+    { y: 0.90, r: 0.0085, flare: 0.0, tone: 0.86, moss: 0.0 },
+    { y: 1.0, r: 0.0022, flare: 0.0, tone: 0.84, moss: 0.0 },
   ];
   const trunkIndex = [];
   for (let r = 0; r < trunkRings.length; r++) {
     const ring = trunkRings[r];
     const row = [];
+    const bendX = Math.sin(ring.y * 4.3 + 0.4) * 0.0035;
+    const bendZ = Math.cos(ring.y * 3.1 + 1.1) * 0.0028;
     for (let j = 0; j < trunkSides; j++) {
       const a = (j / trunkSides) * Math.PI * 2;
       const cs = Math.cos(a), sn = Math.sin(a);
+      const knuckle = r === 0
+        ? 1 + 0.16 * Math.sin(a * 3 + 0.7) + 0.08 * Math.sin(a * 5 + 2.1)
+        : 1 + ring.flare * 0.35 * Math.sin(a * 4 + 0.3 + ring.y * 9);
+      const rr = ring.r * knuckle;
       const jitter = 0.86 + 0.28 * hash2(j * 4.1 + r * 7.9, r * 3.3 + 2.7);
-      const brown = [0.28 * ring.tone * jitter, 0.205 * ring.tone * jitter, 0.14 * ring.tone * jitter];
-      const moss = [0.18, 0.24, 0.12];
-      // Root flare: push the lowest facets out unevenly around the stem.
-      const rootKnuckle = r === 0 ? 1 + 0.16 * Math.sin(a * 3 + 0.8) : 1;
+      const brown = [0.31 * ring.tone * jitter, 0.232 * ring.tone * jitter, 0.160 * ring.tone * jitter];
+      const moss = [0.15, 0.19, 0.10];
+      const shade = 0.86 + 0.14 * smooth(0.04, 0.45, ring.y);
       row.push(pushVertex(
-        cs * ring.r * rootKnuckle, ring.y, sn * ring.r * rootKnuckle,
-        cs, ring.flare, sn,
+        cs * rr + bendX, ring.y, sn * rr + bendZ,
+        cs, ring.flare * 0.5, sn,
         mix(brown[0], moss[0], ring.moss),
         mix(brown[1], moss[1], ring.moss),
         mix(brown[2], moss[2], ring.moss),
-        0,
+        0, 0, 0, shade, 0,
       ));
     }
     trunkIndex.push(row);
@@ -1811,99 +2082,216 @@ function buildSpruceGeometry() {
     }
   }
 
-  // Foliage: overlapping ruffled bough tiers tapering to a spire. Each tier
-  // has an outer rim and a tucked under-skirt so the branches read as layered
-  // needles from the side and from below.
-  const tiers = 8;
-  const segs = 16;
-  const golden = 2.39996323;
-  const greenDeep = [0.06, 0.12, 0.07];
-  const greenMid = [0.10, 0.185, 0.095];
-  const greenTip = [0.205, 0.325, 0.15];
-  const greenNotch = [0.09, 0.17, 0.09];
-  const greenUnder = [0.045, 0.095, 0.058];
-
-  for (let i = 0; i < tiers; i++) {
-    const t = i / (tiers - 1);
-    const apexY = 0.3 + 0.7 * t;
-    const drop = 0.23 - 0.12 * t;
-    const rimY = apexY - drop;
-    const radius = 0.235 * Math.pow(1 - t, 0.86) + 0.014;
-    const tierRot = i * golden + 0.4;
-    const fresh = 0.88 + 0.2 * t;
-    const tierShade = 0.9 + 0.18 * hash2(i * 3.7 + 0.4, i * 1.9 + 6.2);
-    const rings = [[], [], [], []];
-
-    for (let j = 0; j < segs; j++) {
-      const ang = tierRot + (j / segs) * Math.PI * 2;
-      const cs = Math.cos(ang), sn = Math.sin(ang);
-      const tip = j % 2 === 0;
-      const j1 = hash2(i * 7.3 + 1.7, j * 3.9 + 0.5);
-      const j2 = hash2(i * 5.1 + 4.2, j * 2.3 + 8.1);
-      const lit = (0.84 + 0.3 * j1) * tierShade;
-      const freshLit = fresh * lit;
-
-      const rTop = radius * 0.12;
-      rings[0].push(pushVertex(
-        cs * rTop, apexY, sn * rTop, cs * 0.55, 0.92, sn * 0.55,
-        greenDeep[0] * freshLit, greenDeep[1] * freshLit, greenDeep[2] * freshLit, 1,
+  // A few broken, bare lower twigs on the visible trunk.
+  const addStub = (az, y, len, droop, radius) => {
+    const cs = Math.cos(az), sn = Math.sin(az);
+    const trunkR = 0.040 * Math.pow(Math.max(0.05, 1 - y), 0.72);
+    const p0 = [cs * trunkR * 0.8, y, sn * trunkR * 0.8];
+    const p1 = [cs * (trunkR + len), y - droop, sn * (trunkR + len)];
+    const dx = p1[0] - p0[0], dy = p1[1] - p0[1], dz = p1[2] - p0[2];
+    const dl = Math.hypot(dx, dy, dz) || 1;
+    const tx = dx / dl, ty = dy / dl, tz = dz / dl;
+    // Build a perpendicular frame around the stub axis.
+    let ax = -tz, ay = 0, az2 = tx;
+    const al = Math.hypot(ax, ay, az2) || 1;
+    ax /= al; az2 /= al;
+    const bx = ty * az2 - tz * ay, by = tz * ax - tx * az2, bz = tx * ay - ty * ax;
+    const sides = 4;
+    const row0 = [], row1 = [];
+    for (let j = 0; j < sides; j++) {
+      const a = (j / sides) * Math.PI * 2;
+      const ox = ax * Math.cos(a) + bx * Math.sin(a);
+      const oy = ay * Math.cos(a) + by * Math.sin(a);
+      const oz = az2 * Math.cos(a) + bz * Math.sin(a);
+      const tone = 0.72 + 0.12 * hash2(j * 3.1 + y * 20, az * 2.3);
+      row0.push(pushVertex(
+        p0[0] + ox * radius, p0[1] + oy * radius, p0[2] + oz * radius,
+        ox, oy, oz, 0.25 * tone, 0.195 * tone, 0.145 * tone, 0, 0, 0, 0.82, 0,
       ));
-
-      const rMid = radius * (tip ? 0.58 + 0.06 * j1 : 0.45 + 0.05 * j2);
-      const yMid = apexY - drop * (0.36 + 0.08 * j1);
-      const midTip = tip ? 0.18 : 0.0;
-      rings[1].push(pushVertex(
-        cs * rMid, yMid, sn * rMid, cs, 0.72, sn,
-        mix(greenMid[0], greenTip[0], midTip) * freshLit,
-        mix(greenMid[1], greenTip[1], midTip) * freshLit,
-        mix(greenMid[2], greenTip[2], midTip) * freshLit, 1,
-      ));
-
-      const rRim = radius * (tip ? 1.0 + 0.16 * j1 : 0.62 + 0.09 * j2);
-      const yRim = rimY + (tip ? -(drop * 0.1 + j2 * drop * 0.1) : drop * 0.05);
-      const base = tip ? greenTip : greenNotch;
-      const notchBlend = tip ? 0.0 : 0.35;
-      rings[2].push(pushVertex(
-        cs * rRim, yRim, sn * rRim, cs, tip ? 0.42 : 0.6, sn,
-        mix(base[0], greenNotch[0], notchBlend) * freshLit,
-        mix(base[1], greenNotch[1], notchBlend) * freshLit,
-        mix(base[2], greenNotch[2], notchBlend) * freshLit, 1,
-      ));
-
-      const rUnder = radius * (tip ? 0.36 + 0.05 * j2 : 0.28 + 0.04 * j1);
-      const yUnder = Math.max(0.012, rimY - drop * (tip ? 0.5 + 0.12 * j1 : 0.34 + 0.08 * j2));
-      const underShade = freshLit * (tip ? 0.92 : 0.82) * (0.88 + 0.2 * j2);
-      rings[3].push(pushVertex(
-        cs * rUnder, yUnder, sn * rUnder, cs * 0.85, -0.32, sn * 0.85,
-        mix(greenDeep[0], greenUnder[0], 0.6) * underShade,
-        mix(greenDeep[1], greenUnder[1], 0.6) * underShade,
-        mix(greenDeep[2], greenUnder[2], 0.6) * underShade, 1,
+      row1.push(pushVertex(
+        p1[0] + ox * radius * 0.35, p1[1] + oy * radius * 0.35, p1[2] + oz * radius * 0.35,
+        ox, oy, oz, 0.22 * tone, 0.17 * tone, 0.125 * tone, 0, 0, 0, 0.78, 0,
       ));
     }
+    for (let j = 0; j < sides; j++) {
+      const j2 = (j + 1) % sides;
+      indices.push(row0[j], row1[j], row0[j2], row0[j2], row1[j], row1[j2]);
+    }
+  };
+  addStub(0.35, 0.070, 0.042, 0.013, 0.0048);
+  addStub(2.15, 0.105, 0.050, 0.016, 0.0043);
+  addStub(4.05, 0.062, 0.034, 0.011, 0.0045);
+  addStub(1.25, 0.132, 0.046, 0.014, 0.0038);
+  addStub(3.20, 0.090, 0.035, 0.010, 0.0039);
+  addStub(5.25, 0.120, 0.055, 0.017, 0.0041);
 
-    for (let j = 0; j < segs; j++) {
-      const j2 = (j + 1) % segs;
-      const top0 = rings[0][j], top1 = rings[0][j2];
-      const mid0 = rings[1][j], mid1 = rings[1][j2];
-      const rim0 = rings[2][j], rim1 = rings[2][j2];
-      const under0 = rings[3][j], under1 = rings[3][j2];
-      indices.push(top0, mid0, top1, top1, mid0, mid1);
-      indices.push(mid0, rim0, mid1, mid1, rim0, rim1);
-      indices.push(rim0, under0, rim1, rim1, under0, under1);
+  // ----- Crown: layered, drooping boughs on a loose golden-angle spiral -----
+  const envKeys = [
+    [0.00, 0.78], [0.08, 0.94], [0.18, 1.00], [0.32, 0.97], [0.46, 0.89],
+    [0.60, 0.77], [0.73, 0.59], [0.85, 0.39], [0.94, 0.21], [1.00, 0.04],
+  ];
+  const envelope = (t) => {
+    const tt = clamp01(t);
+    for (let i = 0; i < envKeys.length - 1; i++) {
+      const a = envKeys[i], b = envKeys[i + 1];
+      if (tt <= b[0]) {
+        const u = clamp01((tt - a[0]) / Math.max(1e-5, b[0] - a[0]));
+        const su = u * u * (3 - 2 * u);
+        return mix(a[1], b[1], su);
+      }
+    }
+    return envKeys[envKeys.length - 1][1];
+  };
+
+  const RMAX = 0.255;
+  const WIDTH_RATIO = 0.70;
+  const PAD = 0.012;
+  const yStart = 0.155;
+  const yEnd = 0.990;
+  const levels = 24;
+  const golden = 2.399963229728653;
+  const rng = mulberry32(0x5f3759df);
+
+  const branchPoint = (b, s) => {
+    const az = b.a + b.twist * s;
+    const rr = b.startR + b.L * s;
+    const yy = b.y + b.L * (b.rise * s - b.droop * s * s) + b.L * 0.04 * s * s * s * s;
+    return [Math.cos(az) * rr, yy, Math.sin(az) * rr];
+  };
+
+  const addCard = (branch, cell, widthFactor, roll, baseShade, s0, s1, segments) => {
+    const cellX = (cell % 2) * 0.5;
+    const cellY = Math.floor(cell / 2) * 0.5;
+    const warm = rng();
+    const cr = 0.93 + 0.11 * warm + (rng() - 0.5) * 0.05;
+    const cg = 0.98 + 0.05 * warm;
+    const cb = 0.93 - 0.05 * warm;
+    const seedVar = rng() * 2 - 1;
+    const cardShade = baseShade * (0.87 + 0.22 * rng());
+    const rows = [];
+    for (let i = 0; i <= segments; i++) {
+      const s = s0 + (s1 - s0) * (i / segments);
+      const cT = branchPoint(branch, s);
+      const eps = 0.015;
+      const cA = branchPoint(branch, Math.max(0, s - eps));
+      const cB = branchPoint(branch, Math.min(1, s + eps));
+      let tx = cB[0] - cA[0], ty = cB[1] - cA[1], tz = cB[2] - cA[2];
+      const tl = Math.hypot(tx, ty, tz) || 1;
+      tx /= tl; ty /= tl; tz /= tl;
+
+      const az = branch.a + branch.twist * s;
+      const radx = Math.cos(az), radz = Math.sin(az);
+      // Horizontal side vector, rolled around the branch axis for a fuller bough.
+      let sx = -radz * Math.cos(roll);
+      let sy = Math.sin(roll);
+      let sz = radx * Math.cos(roll);
+      const d = sx * tx + sy * ty + sz * tz;
+      sx -= tx * d; sy -= ty * d; sz -= tz * d;
+      const sl = Math.hypot(sx, sy, sz) || 1;
+      sx /= sl; sy /= sl; sz /= sl;
+      const nx = sy * tz - sz * ty;
+      const ny = sz * tx - sx * tz;
+      const nz = sx * ty - sy * tx;
+
+      const halfW = 0.5 * branch.L * WIDTH_RATIO * widthFactor;
+      const droopEdge = branch.L * 0.035 * Math.max(0, Math.cos(roll));
+      const row = [];
+      for (const q of [-1, 1]) {
+        const px = cT[0] + sx * q * halfW;
+        const py = cT[1] + sy * q * halfW - Math.abs(q) * droopEdge;
+        const pz = cT[2] + sz * q * halfW;
+        const u = cellX + (PAD + (1 - 2 * PAD) * s) * 0.5;
+        const v = cellY + (PAD + (1 - 2 * PAD) * ((q + 1) * 0.5)) * 0.5;
+        let shade = cardShade * (0.63 + 0.50 * s) * (1 - 0.05 * Math.abs(q));
+        shade *= 1 + 0.13 * smooth(0.68, 1.0, s);
+        const tip = smooth(0.55, 1.0, s);
+        const vr = cr * (1 + 0.08 * tip);
+        const vg = cg * (1 + 0.05 * tip);
+        const vb = cb * (1 - 0.03 * tip);
+        row.push(pushVertex(px, py, pz, nx, ny, nz, vr, vg, vb, 1, u, v, shade, seedVar));
+      }
+      rows.push(row);
+    }
+    for (let i = 0; i < segments; i++) {
+      const a = rows[i][0], b = rows[i][1];
+      const c = rows[i + 1][0], d = rows[i + 1][1];
+      indices.push(a, b, c, c, b, d);
+    }
+  };
+
+  for (let level = 0; level < levels; level++) {
+    const t = clamp01((level + 0.5 + (rng() - 0.5) * 0.80) / levels);
+    const y = yStart + (yEnd - yStart) * t;
+    let count = Math.round(mix(7.2, 2.6, t) + (rng() - 0.5) * 1.5);
+    count = Math.max(2, count);
+    const baseAz = level * golden + (rng() - 0.5) * 0.9;
+    for (let j = 0; j < count; j++) {
+      const az = baseAz + (j / count) * Math.PI * 2 + (rng() - 0.5) * 0.50;
+      if (rng() < 0.035 && t < 0.9) continue;
+      let lenFactor = 0.78 + 0.44 * rng();
+      const odd = rng();
+      if (odd < 0.10) lenFactor *= 0.60;
+      else if (odd > 0.90) lenFactor *= 1.16;
+      // A slight lean in the crown silhouette so the two sides do not mirror.
+      lenFactor *= 1 + 0.07 * Math.sin(az - 0.7);
+      const L = Math.max(0.008, RMAX * envelope(t) * lenFactor);
+      const rise = mix(0.04, 0.50, smooth(0.48, 1.0, t));
+      const droop = mix(0.33, 0.05, smooth(0.0, 0.92, t));
+      const twist = (rng() - 0.5) * 0.72;
+      const startR = 0.045 * Math.pow(Math.max(0.05, 1 - y), 0.72) * 0.55;
+      const branch = { y, t, a: az, L, rise, droop, twist, startR };
+      const shadeMul = (0.80 + 0.20 * smooth(0.0, 0.85, t)) * (0.88 + 0.17 * rng());
+
+      // Main bough plane, with a near-vertical crossing spray for volume.
+      const mainCell = Math.floor(rng() * 4) % 4;
+      const mainRoll = (rng() - 0.5) * 0.26;
+      addCard(branch, mainCell, 1.0, mainRoll, shadeMul, 0.015, 1.0, 4);
+
+      const crossCell = Math.floor(rng() * 4) % 4;
+      const crossRoll = (rng() < 0.5 ? 1 : -1) * (0.92 + rng() * 0.38);
+      addCard(branch, crossCell, 0.52, crossRoll, shadeMul * 0.84, 0.06, 0.98, 4);
     }
   }
 
-  for (let i = 0; i < normals.length; i += 3) {
-    const len = Math.hypot(normals[i], normals[i + 1], normals[i + 2]) || 1;
-    normals[i] /= len;
-    normals[i + 1] /= len;
-    normals[i + 2] /= len;
+  // ----- Pointed leader: three crossed tufts wrapping the very top -----
+  const leaderCells = [0, 2, 1];
+  for (let k = 0; k < 3; k++) {
+    const cell = leaderCells[k];
+    const cellX = (cell % 2) * 0.5;
+    const cellY = Math.floor(cell / 2) * 0.5;
+    const az = k * (Math.PI / 3) + 0.25;
+    const sx = Math.cos(az), sz = Math.sin(az);
+    const cellWarm = 0.96 + 0.08 * hash2(k * 3.7, 1.3);
+    const rows = [];
+    for (let i = 0; i <= 4; i++) {
+      const s = i / 4;
+      const y = mix(0.925, 1.018, s);
+      const halfW = 0.032 * (1.08 - 0.18 * s);
+      const row = [];
+      for (const q of [-1, 1]) {
+        const u = cellX + (PAD + (1 - 2 * PAD) * s) * 0.5;
+        const v = cellY + (PAD + (1 - 2 * PAD) * ((q + 1) * 0.5)) * 0.5;
+        const shade = (0.86 + 0.24 * s) * (1 - 0.05 * Math.abs(q));
+        row.push(pushVertex(
+          sx * q * halfW, y, sz * q * halfW,
+          -sz, 0.35, sx,
+          0.96 * cellWarm, 1.0, 0.93, 1, u, v, shade, 0.35,
+        ));
+      }
+      rows.push(row);
+    }
+    for (let i = 0; i < 4; i++) {
+      const a = rows[i][0], b = rows[i][1];
+      const c = rows[i + 1][0], d = rows[i + 1][1];
+      indices.push(a, b, c, c, b, d);
+    }
   }
 
   return {
     positions: new Float32Array(positions),
     normals: new Float32Array(normals),
     colors: new Float32Array(colors),
+    parts: new Float32Array(parts),
     indices: new Uint16Array(indices),
   };
 }
@@ -1923,6 +2311,7 @@ function createTreeMesh(gl) {
   bindAttrib(0, geometry.positions, 3);
   bindAttrib(1, geometry.normals, 3);
   bindAttrib(2, geometry.colors, 4);
+  bindAttrib(5, geometry.parts, 4);
 
   const indexBuffer = gl.createBuffer();
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
@@ -2744,7 +3133,7 @@ function createRenderer() {
   const treeUniforms = getUniforms(gl, treeProgram, [
     'uViewProj', 'uCamPos', 'uLightDir', 'uKeyColor', 'uAmbientColor', 'uSunHorizon',
     'uTime', 'uWind', 'uWindDir', 'uFadeStart', 'uFadeEnd',
-    'uFogDensity', 'uFogPower', 'uHorizonCol', 'uGlowTint',
+    'uFogDensity', 'uFogPower', 'uHorizonCol', 'uGlowTint', 'uFoliageTex',
   ]);
   const bodyUniforms = getUniforms(gl, bodyProgram, [
     'uViewProj', 'uCamPos', 'uLightDir', 'uKeyColor', 'uAmbientColor', 'uBodyGlow',
@@ -2776,23 +3165,26 @@ function createRenderer() {
       gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic'));
   const maxAniso = aniso ? (gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 1) : 1;
   const groundTexture = createGroundTexture(gl, aniso);
+  const treeFoliageTexture = createSpruceFoliageTexture(gl, aniso);
   // Without anisotropic filtering a negative LOD bias keeps the mid-ground crisp.
   const lodBias = aniso ? 0 : -0.65;
 
   return {
     gl, skyProgram, groundProgram, grassProgram, treeProgram, bodyProgram,
     skyUniforms, groundUniforms, grassUniforms, treeUniforms, bodyUniforms,
-    skyVao, groundMesh, grassLayers, treeMesh, bodyMesh, groundTexture, lodBias,
+    skyVao, groundMesh, grassLayers, treeMesh, bodyMesh, groundTexture, treeFoliageTexture, lodBias,
     software, aniso, maxAniso,
   };
 }
 
 function applyQualityToRenderer() {
   if (!renderer) return;
-  const { gl, aniso, groundTexture } = renderer;
+  const { gl, aniso, groundTexture, treeFoliageTexture } = renderer;
   const samples = anisotropySamples(gl, aniso);
   if (aniso) {
     gl.bindTexture(gl.TEXTURE_2D, groundTexture);
+    gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, samples);
+    gl.bindTexture(gl.TEXTURE_2D, treeFoliageTexture);
     gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, samples);
   }
   renderer.lodBias = samples > 1 ? 0 : -0.65;
@@ -3820,7 +4212,7 @@ function render(now) {
   const {
     gl, skyProgram, groundProgram, grassProgram, treeProgram, bodyProgram,
     skyUniforms, groundUniforms, grassUniforms, treeUniforms, bodyUniforms,
-    skyVao, groundMesh, grassLayers, treeMesh, bodyMesh, groundTexture, lodBias,
+    skyVao, groundMesh, grassLayers, treeMesh, bodyMesh, groundTexture, treeFoliageTexture, lodBias,
   } = renderer;
   const pose = getCameraPose(now);
 
@@ -3936,6 +4328,9 @@ function render(now) {
   if (treeMesh.instanceCount > 0) {
     gl.useProgram(treeProgram);
     gl.bindVertexArray(treeMesh.vao);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, treeFoliageTexture);
+    gl.uniform1i(treeUniforms.uFoliageTex, 0);
     gl.uniformMatrix4fv(treeUniforms.uViewProj, false, viewProj);
     gl.uniform3f(treeUniforms.uCamPos, pose.x, pose.y, pose.z);
     gl.uniform3f(treeUniforms.uLightDir, lightDir[0], lightDir[1], lightDir[2]);
