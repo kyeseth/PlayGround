@@ -304,11 +304,9 @@ function addItemToInventory(itemId, amount = 1) {
 }
 
 function resetLoadout() {
+  // Every slot starts empty; gathered sticks and stones can be equipped from the pack.
   hotbarItems.fill(null);
   inventoryItems.fill(null);
-  hotbarItems[0] = makeStack('axe');
-  hotbarItems[1] = makeStack('pickaxe');
-  hotbarItems[2] = makeStack('knife');
   selectedSlot = 0;
   renderHotbar();
   selectSlot(0, false);
@@ -1104,6 +1102,8 @@ uniform float uFogPower;
 uniform vec3 uHorizonCol;
 uniform vec3 uGlowTint;
 uniform vec3 uSceneLight;
+uniform vec3 uLightDir;
+uniform vec3 uKeyColor;
 
 out vec3 vColor;
 out vec3 vFogColor;
@@ -1177,6 +1177,11 @@ void main() {
   col *= mix(0.68, 1.0, smoothstep(0.0, 0.45, t));
   col *= 0.94 + 0.10 * sunFacing + 0.12 * t;
   col *= uSceneLight;
+
+  // Thin-blade translucency: looking toward the key light makes tips glow.
+  vec3 viewVec = normalize(uCamPos - worldPos);
+  float through = pow(max(dot(-viewVec, normalize(uLightDir)), 0.0), 3.0);
+  col += cTip * uKeyColor * through * t * 0.24;
 
   // Horizon haze, matched to the ground shader's directional glow.
   float fog = 1.0 - exp(-pow(dist * uFogDensity, uFogPower));
@@ -1525,6 +1530,147 @@ void main() {
   float fog = 1.0 - exp(-pow(camDist * uFogDensity, uFogPower));
   col = mix(col, uHorizonCol, clamp(fog, 0.0, 1.0));
   float dither = (hash21(gl_FragCoord.xy) - 0.5) / 255.0;
+  outColor = vec4(col + dither, 1.0);
+}
+`;
+
+/* --------------------------------------------------------------------------
+   Lighting post-process shaders.
+   The scene renders into an offscreen colour+depth target. A quarter-resolution
+   pass extracts soft highlight bloom and radial sun shafts from the scene's
+   bright sky pixels, then the composite pass blends those lights back over the
+   frame with a gentle filmic roll-off, cool-shadow / warm-highlight split tone
+   and a soft vignette. Everything runs on shader-friendly fixed tap counts.
+   -------------------------------------------------------------------------- */
+
+const LIGHT_FRAGMENT_SHADER = `#version 300 es
+precision highp float;
+
+in vec2 vUv;
+out vec4 outColor;
+
+uniform sampler2D uScene;
+uniform vec2 uTexel;
+uniform vec2 uSunUv;
+uniform float uSunAmount;
+uniform vec3 uGlowTint;
+uniform vec3 uSunDiscCol;
+uniform float uAspect;
+
+float hash21(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+float luma(vec3 c) {
+  return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
+
+void main() {
+  // ---- Soft highlight bloom: golden-angle taps over a widening radius ----
+  vec3 bloom = vec3(0.0);
+  float weightSum = 0.0;
+  for (int i = 0; i < 12; i++) {
+    float fi = float(i);
+    float angle = fi * 2.39996323;
+    float radius = 3.0 + sqrt(fi / 11.0) * 13.0;
+    vec2 offset = vec2(cos(angle), sin(angle)) * uTexel * radius;
+    vec3 sampleCol = texture(uScene, vUv + offset).rgb;
+    float bright = smoothstep(0.78, 1.02, luma(sampleCol));
+    float weight = 1.0 - fi * 0.045;
+    bloom += sampleCol * bright * weight;
+    weightSum += weight;
+  }
+  bloom /= weightSum;
+
+  // ---- Volumetric sun shafts: radial march of sky light toward the sun ----
+  vec3 shafts = vec3(0.0);
+  if (uSunAmount > 0.001) {
+    vec2 toSun = uSunUv - vUv;
+    float jitter = hash21(gl_FragCoord.xy);
+    vec3 accum = vec3(0.0);
+    float shaftWeight = 0.0;
+    for (int i = 0; i < 12; i++) {
+      float fi = float(i);
+      float t = (fi + jitter) / 12.0;
+      vec2 coord = vUv + toSun * t * 0.95;
+      vec3 s = texture(uScene, coord).rgb;
+      // Trees and hills cut dark gaps into the beams; bright sky lets them through.
+      float skyMask = smoothstep(0.52, 0.94, luma(s));
+      float falloff = 1.0 - t * 0.85;
+      accum += s * skyMask * falloff;
+      shaftWeight += falloff;
+    }
+    accum /= shaftWeight;
+    float sunDist = length((vUv - uSunUv) * vec2(uAspect, 1.0));
+    float spread = 1.0 - smoothstep(0.22, 1.5, sunDist) * 0.72;
+    vec3 rayTint = uGlowTint * 0.65 + uSunDiscCol * 0.35;
+    shafts = accum * rayTint * uSunAmount * spread;
+  }
+
+  vec3 light = bloom * 0.75 + shafts * 1.15;
+  outColor = vec4(min(light, vec3(1.0)), 1.0);
+}
+`;
+
+const POST_VERTEX_SHADER = `#version 300 es
+precision highp float;
+out vec2 vUv;
+
+void main() {
+  // Fullscreen triangle generated from the vertex index.
+  vec2 pos = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  vUv = pos;
+  gl_Position = vec4(pos * 2.0 - 1.0, 0.0, 1.0);
+}
+`;
+
+const POST_FRAGMENT_SHADER = `#version 300 es
+precision highp float;
+
+in vec2 vUv;
+out vec4 outColor;
+
+uniform sampler2D uScene;
+uniform sampler2D uLight;
+uniform float uTwilight;
+uniform float uTime;
+
+float hash21(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+float luma(vec3 c) {
+  return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
+
+void main() {
+  vec3 scene = texture(uScene, vUv).rgb;
+  vec3 light = texture(uLight, vUv).rgb;
+  vec3 col = scene + light * 0.46;
+
+  // Gentle filmic highlight roll-off, blended so the painterly palette stays intact.
+  float l = luma(col);
+  float filmic = (l * (2.51 * l + 0.03)) / (l * (2.43 * l + 0.59) + 0.14);
+  col *= mix(1.0, filmic / max(l, 1e-4), 0.28);
+
+  // Split-tone grade: cool shadows, sun-warmed highlights, extra warmth at dusk.
+  float graded = luma(col);
+  vec3 shadows = vec3(0.90, 0.96, 1.08);
+  vec3 highlights = mix(vec3(1.05, 1.0, 0.93), vec3(1.10, 0.98, 0.89), uTwilight * 0.65);
+  vec3 tone = mix(shadows, highlights, smoothstep(0.12, 0.72, graded));
+  col *= mix(vec3(1.0), tone, 0.55);
+
+  // Soft vignette deepens the corners without crushing the view.
+  float edge = length(vUv - 0.5);
+  float vignette = 1.0 - smoothstep(0.30, 0.80, edge) * 0.22;
+  col *= vignette;
+
+  col = clamp(col, 0.0, 1.0);
+  float dither = (hash21(gl_FragCoord.xy + uTime) - 0.5) / 255.0;
   outColor = vec4(col + dither, 1.0);
 }
 `;
@@ -3635,6 +3781,76 @@ function createGroundMesh(gl, program) {
   return { vao, indexCount: indices.length };
 }
 
+function createPostColorTarget(gl, width, height, depth) {
+  const texture = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+  const fbo = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+
+  let depthBuffer = null;
+  if (depth) {
+    depthBuffer = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, depthBuffer);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, width, height);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depthBuffer);
+  }
+  const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+  if (!complete) {
+    gl.deleteFramebuffer(fbo);
+    gl.deleteTexture(texture);
+    if (depthBuffer) gl.deleteRenderbuffer(depthBuffer);
+    return null;
+  }
+  return { fbo, texture, depthBuffer, width, height };
+}
+
+function disposePostTargets(renderer) {
+  const { gl } = renderer;
+  for (const key of ['sceneTarget', 'lightTarget']) {
+    const target = renderer[key];
+    if (!target) continue;
+    gl.deleteFramebuffer(target.fbo);
+    gl.deleteTexture(target.texture);
+    if (target.depthBuffer) gl.deleteRenderbuffer(target.depthBuffer);
+    renderer[key] = null;
+  }
+}
+
+function ensurePostTargets(renderer, width, height) {
+  if (!renderer.postEnabled) return false;
+  const lightWidth = Math.max(1, Math.round(width * 0.25));
+  const lightHeight = Math.max(1, Math.round(height * 0.25));
+  const scene = renderer.sceneTarget;
+  const light = renderer.lightTarget;
+  if (
+    scene && scene.width === width && scene.height === height &&
+    light && light.width === lightWidth && light.height === lightHeight
+  ) return true;
+
+  disposePostTargets(renderer);
+  const { gl } = renderer;
+  renderer.sceneTarget = createPostColorTarget(gl, width, height, true);
+  renderer.lightTarget = createPostColorTarget(gl, lightWidth, lightHeight, false);
+  if (!renderer.sceneTarget || !renderer.lightTarget) {
+    disposePostTargets(renderer);
+    renderer.postEnabled = false;
+    console.warn('Flat: lighting post-process unavailable; drawing directly.');
+    return false;
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+  return true;
+}
+
 function createRenderer() {
   const gl = canvas.getContext('webgl2', {
     alpha: false,
@@ -3651,6 +3867,8 @@ function createRenderer() {
   const grassProgram = createProgram(gl, GRASS_VERTEX_SHADER, GRASS_FRAGMENT_SHADER);
   const treeProgram = createProgram(gl, TREE_VERTEX_SHADER, TREE_FRAGMENT_SHADER);
   const bodyProgram = createProgram(gl, BODY_VERTEX_SHADER, BODY_FRAGMENT_SHADER);
+  const lightProgram = createProgram(gl, POST_VERTEX_SHADER, LIGHT_FRAGMENT_SHADER);
+  const postProgram = createProgram(gl, POST_VERTEX_SHADER, POST_FRAGMENT_SHADER);
 
   const skyUniforms = getUniforms(gl, skyProgram, [
     'uCamRight', 'uCamUp', 'uCamForward', 'uSunDir', 'uMoonDir', 'uSunHorizon',
@@ -3666,6 +3884,7 @@ function createRenderer() {
     'uViewProj', 'uCamPos', 'uSunHorizon', 'uTime', 'uPeriod',
     'uFadeStart', 'uFadeEnd', 'uWind', 'uWindDir',
     'uFogDensity', 'uFogPower', 'uHorizonCol', 'uGlowTint', 'uSceneLight',
+    'uLightDir', 'uKeyColor',
   ]);
   const treeUniforms = getUniforms(gl, treeProgram, [
     'uViewProj', 'uCamPos', 'uLightDir', 'uKeyColor', 'uAmbientColor', 'uSunHorizon',
@@ -3676,6 +3895,13 @@ function createRenderer() {
     'uViewProj', 'uCamPos', 'uLightDir', 'uKeyColor', 'uAmbientColor', 'uBodyGlow',
     'uFogDensity', 'uFogPower', 'uHorizonCol',
   ]);
+  const lightUniforms = getUniforms(gl, lightProgram, [
+    'uScene', 'uTexel', 'uSunUv', 'uSunAmount', 'uGlowTint', 'uSunDiscCol', 'uAspect',
+  ]);
+  const postUniforms = getUniforms(gl, postProgram, [
+    'uScene', 'uLight', 'uTwilight', 'uTime',
+  ]);
+  const postVao = gl.createVertexArray();
 
   // Fullscreen triangle for the sky.
   const skyVao = gl.createVertexArray();
@@ -3710,8 +3936,11 @@ function createRenderer() {
 
   return {
     gl, skyProgram, groundProgram, grassProgram, treeProgram, bodyProgram,
+    lightProgram, postProgram,
     skyUniforms, groundUniforms, grassUniforms, treeUniforms, bodyUniforms,
+    lightUniforms, postUniforms, postVao,
     skyVao, groundMesh, grassLayers, treeMesh, bodyMesh, pickupMesh, groundTexture, treeFoliageTexture, lodBias,
+    postEnabled: true, sceneTarget: null, lightTarget: null,
     software, aniso, maxAniso,
   };
 }
@@ -4875,6 +5104,7 @@ function render(now) {
   const {
     gl, skyProgram, groundProgram, grassProgram, treeProgram, bodyProgram,
     skyUniforms, groundUniforms, grassUniforms, treeUniforms, bodyUniforms,
+    lightUniforms, postUniforms,
     skyVao, groundMesh, grassLayers, treeMesh, bodyMesh, pickupMesh, groundTexture, treeFoliageTexture, lodBias,
   } = renderer;
   const pose = getCameraPose(now);
@@ -4923,6 +5153,9 @@ function render(now) {
   );
   const viewProj = multiplyMat4(proj, view);
 
+  // Render the world into an offscreen target when the lighting pass is available.
+  const postActive = ensurePostTargets(renderer, canvas.width, canvas.height);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, postActive ? renderer.sceneTarget.fbo : null);
   gl.viewport(0, 0, canvas.width, canvas.height);
   gl.enable(gl.DEPTH_TEST);
   gl.depthFunc(gl.LEQUAL);
@@ -5042,6 +5275,8 @@ function render(now) {
   gl.uniformMatrix4fv(grassUniforms.uViewProj, false, viewProj);
   gl.uniform3f(grassUniforms.uCamPos, pose.x, pose.y, pose.z);
   gl.uniform3f(grassUniforms.uSunHorizon, glowDir[0], glowDir[1], glowDir[2]);
+  gl.uniform3f(grassUniforms.uLightDir, lightDir[0], lightDir[1], lightDir[2]);
+  gl.uniform3f(grassUniforms.uKeyColor, palette.key[0], palette.key[1], palette.key[2]);
   gl.uniform1f(grassUniforms.uTime, animTime);
   gl.uniform1f(grassUniforms.uWind, reduceMotion ? 0.2 : 1);
   gl.uniform2f(grassUniforms.uWindDir, WIND_DIRECTION[0], WIND_DIRECTION[1]);
@@ -5084,6 +5319,61 @@ function render(now) {
       gl.drawElementsInstanced(gl.TRIANGLES, bodyMesh.indexCount, gl.UNSIGNED_SHORT, 0, bodyMesh.instanceCount);
     }
   }
+
+  // ---- Pass 6: shader lighting post-process ----
+  if (postActive) {
+    const lightTarget = renderer.lightTarget;
+
+    // Project the sun/moon glow direction into screen space for the light shafts.
+    const sunForward = sunDir[0] * forwardX + sunDir[1] * forwardY + sunDir[2] * forwardZ;
+    let sunUvX = 0.5;
+    let sunUvY = 0.5;
+    let sunAmount = 0;
+    if (sunForward > 0.02) {
+      const sunRight = sunDir[0] * rightX + sunDir[1] * rightY + sunDir[2] * rightZ;
+      const sunUp = sunDir[0] * upX + sunDir[1] * upY + sunDir[2] * upZ;
+      sunUvX = 0.5 + 0.5 * sunRight / (sunForward * tanHalfFov * aspect);
+      sunUvY = 0.5 + 0.5 * sunUp / (sunForward * tanHalfFov);
+      const edgeX = 1 - smoothstepRange(0.75, 1.65, Math.abs(sunUvX - 0.5) * 2);
+      const edgeY = 1 - smoothstepRange(0.75, 1.65, Math.abs(sunUvY - 0.5) * 2);
+      sunAmount = cycle.sunVis * clamp(sunDir[1] / 0.08, 0, 1) * edgeX * edgeY;
+    }
+
+    // Quarter-resolution light buffer: bloom + god rays from the scene colours.
+    gl.bindFramebuffer(gl.FRAMEBUFFER, lightTarget.fbo);
+    gl.viewport(0, 0, lightTarget.width, lightTarget.height);
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.CULL_FACE);
+    gl.useProgram(renderer.lightProgram);
+    gl.bindVertexArray(renderer.postVao);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, renderer.sceneTarget.texture);
+    gl.uniform1i(lightUniforms.uScene, 0);
+    gl.uniform2f(lightUniforms.uTexel, 1 / canvas.width, 1 / canvas.height);
+    gl.uniform2f(lightUniforms.uSunUv, sunUvX, sunUvY);
+    gl.uniform1f(lightUniforms.uSunAmount, sunAmount);
+    gl.uniform3f(lightUniforms.uGlowTint, palette.glow[0], palette.glow[1], palette.glow[2]);
+    gl.uniform3f(lightUniforms.uSunDiscCol, palette.sunDisc[0], palette.sunDisc[1], palette.sunDisc[2]);
+    gl.uniform1f(lightUniforms.uAspect, aspect);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    // Composite to the canvas: additive light, filmic shoulder, split tone, vignette.
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.useProgram(renderer.postProgram);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, renderer.sceneTarget.texture);
+    gl.uniform1i(postUniforms.uScene, 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, lightTarget.texture);
+    gl.uniform1i(postUniforms.uLight, 1);
+    gl.uniform1f(postUniforms.uTwilight, cycle.twilight);
+    gl.uniform1f(postUniforms.uTime, animTime);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+
   gl.bindVertexArray(null);
 }
 
