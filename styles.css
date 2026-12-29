@@ -2420,9 +2420,10 @@ body.is-touch .inventory__close svg {
   }
 
   .compass {
+    --compass-w: clamp(96px, calc(100vw - 240px), 176px);
     top: calc(19px + var(--safe-top));
-    width: 176px;
-    margin-left: -88px;
+    width: var(--compass-w);
+    margin-left: calc(var(--compass-w) / -2);
   }
 
   .hud__top {

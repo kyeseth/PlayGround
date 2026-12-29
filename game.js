@@ -274,6 +274,7 @@ function countItemInPack(itemId) {
 // Gather pickups stow into the pack, topping up existing stacks of the same
 // item before opening a new slot. The hotbar is left alone.
 function addItemToInventory(itemId, amount = 1) {
+  if (!ITEM_DEFS[itemId] || amount <= 0) return false;
   const maxStack = stackMax(itemId);
   let capacity = 0;
   for (let i = 0; i < inventoryItems.length; i++) {
