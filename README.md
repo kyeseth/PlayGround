@@ -12,7 +12,9 @@ The main menu offers **Play** (continue the current walk), **Create new world** 
 
 The hotbar has nine slots: slots 1–3 start with an axe, pickaxe and knife, while slots 4–9 are left empty. Choosing a slot changes what the walker carries; arms only appear while a held item is equipped, so empty slots leave the view clear. Press `F`, left-click while the mouse is captured or use the **Punch** button to strike: empty hands throw alternating bare-fist jabs, while a held tool winds up and swings. Open the inventory with `I` or the **Pack** button to see a white character model on the left and a 24-slot pack on the right. Pick a hotbar slot in the inventory row (or with `1`–`9`), then click a pack slot to swap or stow the equipped item; re-equipping a tool brings the arms and its 3D model back.
 
-Stick piles and stones rest on the ground throughout the forest, with a starter pile and stone just ahead of the clearing. Walk up to one and a **Pick up** prompt appears (or the touch **Interact** button starts to glow). Press `E`, click the prompt, or tap **Interact** to gather it; the item goes into the first free pack slot — a full pack keeps it on the ground. Gathered sticks and stones can also be equipped into empty hotbar slots from the inventory and carry their own held models and swing motion. Pickups respawn when you restart the walk or create a new world.
+Stick piles and stones rest on the ground throughout the forest, with a starter pile and stone just ahead of the clearing. Walk up to one and a **Pick up** prompt appears (or the touch **Interact** button starts to glow). Press `E`, click the prompt, or tap **Interact** to gather it; sticks and stones stack up to 100 per slot, filling existing stacks in the pack before opening a new slot. A full pack (or full stacks with no free slot) keeps the pickup on the ground. Gathered sticks and stones can also be equipped into empty hotbar slots from the inventory and carry their own held models and swing motion; clicking a matching pack stack while holding the same item merges the two stacks up to 100. Stack counts appear on the hotbar, inventory slots and labels. Pickups respawn when you restart the walk or create a new world.
+
+The HUD includes **health** and **stamina** bars in the top-left. Stamina drains while sprinting, regenerates after a short pause, and is spent on jumps; running out leaves the walker winded until it recovers a little, and a jump needs at least 12 stamina. On touch screens, pushing the joystick fully sprints.
 
 ### Settings
 
@@ -26,8 +28,8 @@ Stick piles and stones rest on the ground throughout the forest, with a starter 
 | --- | --- | --- |
 | Walk | `W` `A` `S` `D` or arrow keys | Left joystick |
 | Look | Mouse (click **Start** to capture it; drag to look if pointer lock is unavailable) | Drag anywhere on the view |
-| Run | Hold `Shift` | — |
-| Jump | `Space` | **Jump** button |
+| Sprint (drains stamina) | Hold `Shift` while moving | Push the joystick fully while moving |
+| Jump (costs 12 stamina) | `Space` | **Jump** button |
 | Punch / swing | `F` or left click while the mouse is captured | **Punch** button |
 | Interact / pick up | `E` (or click the on-screen prompt) | **Interact** button |
 | Select item | `1`–`9`, mouse wheel, or click a slot when the cursor is free | Tap a hotbar slot |

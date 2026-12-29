@@ -49,6 +49,33 @@
         </div>
       </header>
 
+      <div class="hud__vitals" id="hud-vitals" role="group" aria-label="Health and stamina">
+        <div class="vital vital--health" id="health-vital">
+          <span class="vital__icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+              <path d="M12 20.3s-7.4-4.4-7.4-10.1A4.4 4.4 0 0 1 12 7.6a4.4 4.4 0 0 1 7.4 2.6c0 5.7-7.4 10.1-7.4 10.1Z" fill="currentColor"/>
+            </svg>
+          </span>
+          <span class="vital__label">Health</span>
+          <span class="vital__value"><span id="health-value">100</span><span class="vital__max">/100</span></span>
+          <span class="vital__track" id="health-bar" role="progressbar" aria-label="Health" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
+            <i class="vital__fill" id="health-fill"></i>
+          </span>
+        </div>
+        <div class="vital vital--stamina" id="stamina-vital">
+          <span class="vital__icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+              <path d="M13.3 2.8 5.6 13h5.2l-1 8.2L18.4 10h-5.3l.2-7.2Z" fill="currentColor"/>
+            </svg>
+          </span>
+          <span class="vital__label">Stamina</span>
+          <span class="vital__value"><span id="stamina-value">100</span><span class="vital__max">/100</span></span>
+          <span class="vital__track" id="stamina-bar" role="progressbar" aria-label="Stamina" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
+            <i class="vital__fill" id="stamina-fill"></i>
+          </span>
+        </div>
+      </div>
+
       <div class="crosshair" aria-hidden="true"></div>
 
       <button id="interact-prompt" class="interact-prompt" type="button" aria-label="Interact" hidden>
@@ -174,7 +201,7 @@
         </ul>
 
         <ul class="legend legend--touch touch-only" aria-label="Touch controls">
-          <li><span class="legend__num">01</span><span class="legend__label">Left thumb to walk</span></li>
+          <li><span class="legend__num">01</span><span class="legend__label">Left thumb to walk; push fully to sprint</span></li>
           <li><span class="legend__num">02</span><span class="legend__label">Drag the view to look around</span></li>
           <li><span class="legend__num">03</span><span class="legend__label">Tap Jump to hop</span></li>
           <li><span class="legend__num">04</span><span class="legend__label">Tap Punch to swing</span></li>
@@ -334,7 +361,7 @@
             <div class="inventory__pack-head">
               <div>
                 <p class="eyebrow" id="inventory-pack-title"><i aria-hidden="true"></i>Pack</p>
-                <p class="inventory__pack-sub">24 item slots</p>
+                <p class="inventory__pack-sub">24 item slots · sticks &amp; stones stack to 100</p>
               </div>
               <span class="inventory__count" id="inventory-count">0 / 24</span>
             </div>
