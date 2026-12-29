@@ -1385,8 +1385,8 @@ kbd {
   display: grid;
   place-items: center;
   flex: none;
-  width: 38px;
-  height: 38px;
+  width: 41.8px;
+  height: 41.8px;
   border: 1px solid transparent;
   border-radius: 3px;
   background: rgba(243, 239, 227, 0.05);
@@ -1468,8 +1468,8 @@ kbd {
 .hotbar__icon {
   display: grid;
   place-items: center;
-  width: 23px;
-  height: 23px;
+  width: 25.3px;
+  height: 25.3px;
   pointer-events: none;
 }
 
@@ -2458,13 +2458,13 @@ body.is-touch .inventory__close svg {
   }
 
   .hotbar__slot {
-    width: 34px;
-    height: 34px;
+    width: 37.4px;
+    height: 37.4px;
   }
 
   .hotbar__icon {
-    width: 20px;
-    height: 20px;
+    width: 22px;
+    height: 22px;
   }
 
   .hotbar__key {
@@ -2904,13 +2904,13 @@ body.is-touch .inventory__close svg {
   }
 
   .hotbar__slot {
-    width: 30px;
-    height: 30px;
+    width: 33px;
+    height: 33px;
   }
 
   .hotbar__icon {
-    width: 18px;
-    height: 18px;
+    width: 19.8px;
+    height: 19.8px;
   }
 
   .hotbar__label {
@@ -2943,13 +2943,13 @@ body.is-touch .inventory__close svg {
   }
 
   .hotbar__slot {
-    width: 29px;
-    height: 32px;
+    width: 32px;
+    height: 35.2px;
   }
 
   .hotbar__icon {
-    width: 18px;
-    height: 18px;
+    width: 19.8px;
+    height: 19.8px;
   }
 
   .hotbar__key {

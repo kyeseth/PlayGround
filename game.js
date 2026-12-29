@@ -70,7 +70,7 @@ const inventoryCount = byId('inventory-count');
 const inventoryEquipped = byId('inventory-equipped');
 const inventoryHint = byId('inventory-hint');
 
-const HOTBAR_SIZE = 9;
+const HOTBAR_SIZE = 6;
 const INVENTORY_SIZE = 24;
 
 const ITEM_DEFS = {
@@ -4509,7 +4509,7 @@ window.addEventListener('keydown', (event) => {
       return;
     }
     const packDigit = /^(?:Digit|Numpad)([1-9])$/.exec(event.code);
-    if (packDigit && !event.repeat) {
+    if (packDigit && !event.repeat && Number(packDigit[1]) <= HOTBAR_SIZE) {
       event.preventDefault();
       selectSlot(Number(packDigit[1]) - 1);
     }
@@ -4553,7 +4553,7 @@ window.addEventListener('keydown', (event) => {
   }
 
   const digit = /^(?:Digit|Numpad)([1-9])$/.exec(event.code);
-  if (digit) {
+  if (digit && Number(digit[1]) <= HOTBAR_SIZE) {
     selectSlot(Number(digit[1]) - 1);
     return;
   }
