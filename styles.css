@@ -1042,6 +1042,17 @@ kbd {
     0 0 0 1.5px rgba(5, 16, 13, 0.4),
     0 0 0 3px rgba(249, 246, 236, 0.12),
     0 0 14px rgba(0, 0, 0, 0.25);
+  transform-origin: center;
+}
+
+.crosshair.is-striking {
+  animation: crosshairStrike 0.3s cubic-bezier(0.2, 0.75, 0.3, 1) both;
+}
+
+@keyframes crosshairStrike {
+  0% { transform: scale(1); }
+  32% { transform: scale(2.1); background: var(--accent-bright); }
+  100% { transform: scale(1); }
 }
 
 /* Distance readout */
@@ -1442,10 +1453,9 @@ kbd {
   pointer-events: none;
 }
 
-.jump-btn {
+.jump-btn,
+.punch-btn {
   position: absolute;
-  right: calc(22px + var(--safe-right));
-  bottom: calc(32px + var(--safe-bottom));
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1465,7 +1475,21 @@ kbd {
   transition: transform 0.12s ease, background-color 0.12s ease, color 0.12s ease;
 }
 
-.jump-btn span {
+.jump-btn {
+  right: calc(22px + var(--safe-right));
+  bottom: calc(32px + var(--safe-bottom));
+}
+
+.punch-btn {
+  right: calc(114px + var(--safe-right));
+  bottom: calc(40px + var(--safe-bottom));
+  width: 68px;
+  height: 68px;
+  border-color: rgba(255, 207, 92, 0.46);
+}
+
+.jump-btn span,
+.punch-btn span {
   font-family: var(--font-mono);
   font-size: 8.5px;
   font-weight: 500;
@@ -1474,7 +1498,13 @@ kbd {
   text-transform: uppercase;
 }
 
-.jump-btn.is-pressed {
+.punch-btn span {
+  font-size: 7.5px;
+  letter-spacing: 0.12em;
+}
+
+.jump-btn.is-pressed,
+.punch-btn.is-pressed {
   transform: scale(0.92);
   background: rgba(255, 207, 92, 0.94);
   color: var(--ink);
@@ -2524,6 +2554,13 @@ body.is-touch .inventory__close svg {
     bottom: calc(18px + var(--safe-bottom));
   }
 
+  .punch-btn {
+    right: calc(108px + var(--safe-right));
+    bottom: calc(27px + var(--safe-bottom));
+    width: 62px;
+    height: 62px;
+  }
+
   /* Landscape phones leave the bottom centre clear between the thumb
      controls, so the compact hotbar can stay docked along the bottom edge. */
   body.is-touch .hotbar {
@@ -2547,6 +2584,17 @@ body.is-touch .inventory__close svg {
 }
 
 @media (max-width: 360px) {
+  .punch-btn {
+    right: calc(108px + var(--safe-right));
+    bottom: calc(44px + var(--safe-bottom));
+    width: 58px;
+    height: 58px;
+  }
+
+  .punch-btn span {
+    font-size: 6.5px;
+  }
+
   .hotbar__slots {
     gap: 2px;
     padding: 3px;

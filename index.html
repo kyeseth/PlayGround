@@ -70,6 +70,8 @@
         <i></i>
         <span><kbd>Space</kbd> Jump</span>
         <i></i>
+        <span><kbd>F</kbd> Punch</span>
+        <i></i>
         <span><kbd>1-9</kbd> Items</span>
         <i></i>
         <span><kbd>I</kbd> Pack</span>
@@ -87,6 +89,13 @@
         </div>
         <div class="joystick__knob" id="joystick-knob" aria-hidden="true"></div>
       </div>
+
+      <button id="punch-btn" class="punch-btn" type="button" aria-label="Punch">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+          <path d="M7.4 13.1V8a1.7 1.7 0 0 1 3.4 0v2.3m0-2.7a1.7 1.7 0 0 1 3.4 0v2.7m0-2.3a1.7 1.7 0 0 1 3.4 0v5.7c0 3.3-2.2 5.6-5.3 5.6-2.4 0-4.1-1.2-5.2-3.4l-2-3.7a1.55 1.55 0 0 1 2.6-1.7l.7.9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span>Punch</span>
+      </button>
 
       <button id="jump-btn" class="jump-btn" type="button" aria-label="Jump">
         <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
@@ -144,12 +153,14 @@
           <li><span class="keys"><kbd>Mouse</kbd></span><span class="legend__label">Look</span></li>
           <li><span class="keys"><kbd>Shift</kbd></span><span class="legend__label">Run</span></li>
           <li><span class="keys"><kbd>Space</kbd></span><span class="legend__label">Jump</span></li>
+          <li><span class="keys"><kbd>F</kbd><kbd>LMB</kbd></span><span class="legend__label">Punch</span></li>
         </ul>
 
         <ul class="legend legend--touch touch-only" aria-label="Touch controls">
           <li><span class="legend__num">01</span><span class="legend__label">Left thumb to walk</span></li>
           <li><span class="legend__num">02</span><span class="legend__label">Drag the view to look around</span></li>
           <li><span class="legend__num">03</span><span class="legend__label">Tap Jump to hop</span></li>
+          <li><span class="legend__num">04</span><span class="legend__label">Tap Punch to swing</span></li>
         </ul>
       </div>
       <p class="screen__foot" aria-hidden="true">No walls <i></i> No goals <i></i> No edge</p>
