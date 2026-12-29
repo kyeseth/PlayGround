@@ -43,6 +43,8 @@ const touchControls = byId('touch-controls');
 const joystick = byId('joystick');
 const joystickKnob = byId('joystick-knob');
 const jumpBtn = byId('jump-btn');
+const punchBtn = byId('punch-btn');
+const crosshair = document.querySelector('.crosshair');
 const graphicsNote = byId('graphics-note');
 const hotbar = byId('hotbar');
 const hotbarLabel = byId('hotbar-label');
@@ -99,6 +101,51 @@ const inventoryItems = new Array(INVENTORY_SIZE).fill(null);
 let selectedSlot = 0;
 let lastHotbarWheel = -Infinity;
 
+// Active punch or tool swing. A bare hand punches with alternating fists; a
+// held tool swings in the right hand. Timers advance only while playing.
+const strike = {
+  active: false,
+  time: 0,
+  duration: 0.36,
+  toolId: null,
+  hand: 1,
+  lastHand: -1,
+};
+
+function playStrikePulse() {
+  if (!crosshair) return;
+  crosshair.classList.remove('is-striking');
+  void crosshair.offsetWidth;
+  crosshair.classList.add('is-striking');
+}
+
+function triggerStrike() {
+  if (state !== 'playing' || settingsOpen) return;
+  // Let a quick second press queue the next jab once the current one is past
+  // its impact frame, so alternating punches feel responsive without stacking.
+  if (strike.active && strike.time < strike.duration * 0.58) return;
+  const item = getSelectedItem();
+  strike.active = true;
+  strike.time = 0;
+  strike.toolId = item ? item.id : null;
+  if (item) {
+    strike.duration = item.id === 'knife' ? 0.4 : 0.54;
+    strike.hand = 1;
+  } else {
+    strike.duration = 0.36;
+    strike.hand = strike.lastHand === 1 ? -1 : 1;
+    strike.lastHand = strike.hand;
+  }
+  playStrikePulse();
+}
+
+function cancelStrike() {
+  strike.active = false;
+  strike.time = 0;
+  if (punchBtn) punchBtn.classList.remove('is-pressed');
+  if (crosshair) crosshair.classList.remove('is-striking');
+}
+
 function getSelectedItem() {
   const id = hotbarItems[selectedSlot];
   return id ? ITEM_DEFS[id] : null;
@@ -128,6 +175,7 @@ function refreshHotbarSelectionUI() {
 function selectSlot(index, animate = true) {
   const next = ((index % HOTBAR_SIZE) + HOTBAR_SIZE) % HOTBAR_SIZE;
   const changed = next !== selectedSlot;
+  if (changed) cancelStrike();
   selectedSlot = next;
   refreshHotbarSelectionUI();
   const item = getSelectedItem();
@@ -1070,6 +1118,8 @@ uniform vec3 uGlowTint;
 out vec3 vNormal;
 out vec3 vColor;
 out vec3 vWorld;
+out vec3 vLocal;
+out float vFoliage;
 out vec3 vFogColor;
 out float vFog;
 
@@ -1095,6 +1145,8 @@ void main() {
 
   vNormal = vec3(aNormal.x * c - aNormal.z * s, aNormal.y, aNormal.x * s + aNormal.z * c);
   vWorld = world;
+  vLocal = aPos;
+  vFoliage = aColor.a;
 
   // Per-tree foliage tint: cool blue-green through warm olive.
   vec3 cool = vec3(0.88, 1.0, 1.04);
@@ -1123,6 +1175,8 @@ precision highp float;
 in vec3 vNormal;
 in vec3 vColor;
 in vec3 vWorld;
+in vec3 vLocal;
+in float vFoliage;
 in vec3 vFogColor;
 in float vFog;
 
@@ -1138,18 +1192,81 @@ float hash21(vec2 p) {
   return fract((p3.x + p3.y) * p3.z);
 }
 
+float hash31(vec3 p) {
+  p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+  p += dot(p, p.yxz + 33.33);
+  return fract((p.x + p.y) * p.z);
+}
+
+float vnoise3(vec3 p) {
+  vec3 i = floor(p);
+  vec3 f = fract(p);
+  vec3 u = f * f * (3.0 - 2.0 * f);
+  float n000 = hash31(i);
+  float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
+  float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
+  float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
+  float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
+  float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
+  float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
+  float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
+  return mix(
+    mix(mix(n000, n100, u.x), mix(n010, n110, u.x), u.y),
+    mix(mix(n001, n101, u.x), mix(n011, n111, u.x), u.y),
+    u.z
+  );
+}
+
+float fbm3(vec3 p) {
+  return vnoise3(p) * 0.62 + vnoise3(p * 2.03 + 11.7) * 0.38;
+}
+
 void main() {
   vec3 n = normalize(vNormal);
+  vec3 toCam = uCamPos - vWorld;
+  float camDist = length(toCam);
   // Soft two-sided lighting: flip the normal toward the viewer so the
   // undersides of drooping boughs stay visible and shaded.
-  if (dot(n, normalize(uCamPos - vWorld)) < 0.0) n = -n;
+  if (dot(n, toCam) < 0.0) n = -n;
+
+  // Procedural surface texture. Detail fades with distance so far trees stay
+  // clean instead of shimmering into noise.
+  float detail = clamp(1.0 - (camDist - 12.0) / 92.0, 0.0, 1.0);
+  float foliage = smoothstep(0.35, 0.65, vFoliage);
+  float angle = atan(vLocal.z, vLocal.x);
+
+  // Bark: long vertical plates and furrows, fine grain, damp moss at the foot.
+  vec3 barkP = vec3(vLocal.x * 95.0, vLocal.y * 13.0, vLocal.z * 95.0);
+  float ridges = fbm3(barkP);
+  float fineBark = vnoise3(barkP * vec3(2.7, 2.2, 2.7) + 3.1);
+  float barkTone = mix(0.60, 1.24, smoothstep(0.26, 0.74, ridges)) * mix(0.82, 1.16, fineBark);
+  vec3 barkCol = vColor * mix(1.0, barkTone, detail);
+  float mossMask = smoothstep(0.34, 0.0, vLocal.y) * smoothstep(0.4, 0.78, fbm3(vec3(vLocal.x * 34.0 + 5.0, vLocal.y * 16.0, vLocal.z * 34.0)));
+  barkCol = mix(barkCol, vec3(0.17, 0.25, 0.105), mossMask * 0.55 * detail);
+  barkCol *= mix(0.76, 1.0, smoothstep(-0.02, 0.24, vLocal.y));
+
+  // Needles: clustered tufts, fine needle grain and radiating frond streaks
+  // that differ from tree to tree via the world offset.
+  vec3 needleP = vec3(vLocal.x, vLocal.y * 0.82, vLocal.z) * 88.0 + vWorld.yzx * 2.3;
+  float clump = fbm3(needleP);
+  float needles = vnoise3(needleP * 2.45 + 17.3);
+  float frond = sin(angle * 26.0 + vLocal.y * 46.0 + clump * 5.2) * 0.5 + 0.5;
+  float needleTone = mix(0.68, 1.26, clump) * mix(0.86, 1.16, needles) * mix(0.92, 1.08, frond);
+  vec3 foliageCol = vColor * mix(1.0, needleTone, detail);
+  float tipGlow = smoothstep(0.58, 0.92, clump) * smoothstep(0.32, 0.88, needles);
+  foliageCol += vec3(0.06, 0.085, 0.03) * tipGlow * detail;
+
+  vec3 baseCol = mix(barkCol, foliageCol, foliage);
 
   float ndl = max(dot(n, uLightDir), 0.0);
   float sky = n.y * 0.5 + 0.5;
   float key = ndl * 0.74 + 0.12;
   float fill = 0.4 + 0.22 * sky;
-  vec3 lit = vColor * (key * uKeyColor + fill * uAmbientColor);
-  lit += vColor * uKeyColor * vec3(0.09, 0.085, 0.06) * pow(ndl, 2.0);
+  vec3 lit = baseCol * (key * uKeyColor + fill * uAmbientColor);
+  lit += baseCol * uKeyColor * vec3(0.09, 0.085, 0.06) * pow(ndl, 2.0);
+  // A little light bleeds through thin needle clusters when the sun is behind.
+  float back = max(dot(-n, uLightDir), 0.0);
+  lit += foliageCol * uKeyColor * vec3(0.15, 0.18, 0.09) * pow(back, 2.0) * (0.5 + 0.5 * clump);
 
   vec3 col = clamp(mix(lit, vFogColor, vFog), 0.0, 1.0);
   float dither = (hash21(gl_FragCoord.xy) - 0.5) / 255.0;
@@ -1651,24 +1768,32 @@ function buildSpruceGeometry() {
     return positions.length / 3 - 1;
   };
 
-  // Trunk: tapered six-sided stem with a slightly mossy base.
-  const trunkSides = 6;
+  // Trunk: tapered eight-sided stem with a flared root collar, mossy base and
+  // per-facet tone jitter so the bark shader has varied colour to build on.
+  const trunkSides = 8;
   const trunkRings = [
-    { y: -0.08, r: 0.036, moss: 0.42, tone: 0.82 },
-    { y: 0.09, r: 0.028, moss: 0.22, tone: 0.9 },
-    { y: 0.55, r: 0.018, moss: 0.04, tone: 1.0 },
-    { y: 0.93, r: 0.008, moss: 0.0, tone: 0.94 },
+    { y: -0.06, r: 0.052, moss: 0.5, tone: 0.74, flare: 0.4 },
+    { y: 0.035, r: 0.04, moss: 0.36, tone: 0.82, flare: 0.3 },
+    { y: 0.16, r: 0.03, moss: 0.18, tone: 0.9, flare: 0.2 },
+    { y: 0.45, r: 0.022, moss: 0.05, tone: 0.98, flare: 0.16 },
+    { y: 0.72, r: 0.015, moss: 0.0, tone: 0.94, flare: 0.14 },
+    { y: 0.96, r: 0.006, moss: 0.0, tone: 0.9, flare: 0.12 },
   ];
   const trunkIndex = [];
-  for (const ring of trunkRings) {
+  for (let r = 0; r < trunkRings.length; r++) {
+    const ring = trunkRings[r];
     const row = [];
     for (let j = 0; j < trunkSides; j++) {
       const a = (j / trunkSides) * Math.PI * 2;
       const cs = Math.cos(a), sn = Math.sin(a);
-      const brown = [0.27 * ring.tone, 0.2 * ring.tone, 0.14 * ring.tone];
+      const jitter = 0.86 + 0.28 * hash2(j * 4.1 + r * 7.9, r * 3.3 + 2.7);
+      const brown = [0.28 * ring.tone * jitter, 0.205 * ring.tone * jitter, 0.14 * ring.tone * jitter];
       const moss = [0.18, 0.24, 0.12];
+      // Root flare: push the lowest facets out unevenly around the stem.
+      const rootKnuckle = r === 0 ? 1 + 0.16 * Math.sin(a * 3 + 0.8) : 1;
       row.push(pushVertex(
-        cs * ring.r, ring.y, sn * ring.r, cs, 0.18, sn,
+        cs * ring.r * rootKnuckle, ring.y, sn * ring.r * rootKnuckle,
+        cs, ring.flare, sn,
         mix(brown[0], moss[0], ring.moss),
         mix(brown[1], moss[1], ring.moss),
         mix(brown[2], moss[2], ring.moss),
@@ -1686,24 +1811,28 @@ function buildSpruceGeometry() {
     }
   }
 
-  // Foliage: overlapping ruffled bough tiers tapering to a spire.
-  const tiers = 7;
-  const segs = 12;
+  // Foliage: overlapping ruffled bough tiers tapering to a spire. Each tier
+  // has an outer rim and a tucked under-skirt so the branches read as layered
+  // needles from the side and from below.
+  const tiers = 8;
+  const segs = 16;
   const golden = 2.39996323;
-  const greenDeep = [0.065, 0.125, 0.072];
-  const greenMid = [0.105, 0.19, 0.096];
-  const greenTip = [0.205, 0.32, 0.148];
-  const greenNotch = [0.1, 0.18, 0.095];
+  const greenDeep = [0.06, 0.12, 0.07];
+  const greenMid = [0.10, 0.185, 0.095];
+  const greenTip = [0.205, 0.325, 0.15];
+  const greenNotch = [0.09, 0.17, 0.09];
+  const greenUnder = [0.045, 0.095, 0.058];
 
   for (let i = 0; i < tiers; i++) {
     const t = i / (tiers - 1);
-    const apexY = 0.34 + 0.66 * t;
-    const drop = 0.205 - 0.095 * t;
+    const apexY = 0.3 + 0.7 * t;
+    const drop = 0.23 - 0.12 * t;
     const rimY = apexY - drop;
-    const radius = 0.215 * Math.pow(1 - t, 0.88) + 0.016;
+    const radius = 0.235 * Math.pow(1 - t, 0.86) + 0.014;
     const tierRot = i * golden + 0.4;
     const fresh = 0.88 + 0.2 * t;
-    const rings = [[], [], []];
+    const tierShade = 0.9 + 0.18 * hash2(i * 3.7 + 0.4, i * 1.9 + 6.2);
+    const rings = [[], [], [], []];
 
     for (let j = 0; j < segs; j++) {
       const ang = tierRot + (j / segs) * Math.PI * 2;
@@ -1711,33 +1840,44 @@ function buildSpruceGeometry() {
       const tip = j % 2 === 0;
       const j1 = hash2(i * 7.3 + 1.7, j * 3.9 + 0.5);
       const j2 = hash2(i * 5.1 + 4.2, j * 2.3 + 8.1);
-      const lit = 0.86 + 0.28 * j1;
+      const lit = (0.84 + 0.3 * j1) * tierShade;
+      const freshLit = fresh * lit;
 
-      const rTop = radius * 0.13;
+      const rTop = radius * 0.12;
       rings[0].push(pushVertex(
-        cs * rTop, apexY, sn * rTop, cs * 0.6, 0.9, sn * 0.6,
-        greenDeep[0] * fresh, greenDeep[1] * fresh, greenDeep[2] * fresh, 1,
+        cs * rTop, apexY, sn * rTop, cs * 0.55, 0.92, sn * 0.55,
+        greenDeep[0] * freshLit, greenDeep[1] * freshLit, greenDeep[2] * freshLit, 1,
       ));
 
-      const rMid = radius * (tip ? 0.58 + 0.05 * j1 : 0.46 + 0.04 * j2);
-      const yMid = apexY - drop * (0.4 + 0.08 * j1);
-      const midTip = tip ? 0.16 : 0.0;
+      const rMid = radius * (tip ? 0.58 + 0.06 * j1 : 0.45 + 0.05 * j2);
+      const yMid = apexY - drop * (0.36 + 0.08 * j1);
+      const midTip = tip ? 0.18 : 0.0;
       rings[1].push(pushVertex(
-        cs * rMid, yMid, sn * rMid, cs, 0.66, sn,
-        mix(greenMid[0], greenTip[0], midTip) * fresh * lit,
-        mix(greenMid[1], greenTip[1], midTip) * fresh * lit,
-        mix(greenMid[2], greenTip[2], midTip) * fresh * lit, 1,
+        cs * rMid, yMid, sn * rMid, cs, 0.72, sn,
+        mix(greenMid[0], greenTip[0], midTip) * freshLit,
+        mix(greenMid[1], greenTip[1], midTip) * freshLit,
+        mix(greenMid[2], greenTip[2], midTip) * freshLit, 1,
       ));
 
-      const rRim = radius * (tip ? 0.98 + 0.14 * j1 : 0.6 + 0.08 * j2);
-      const yRim = rimY + (tip ? -(drop * 0.1 + j2 * drop * 0.1) : drop * 0.06);
+      const rRim = radius * (tip ? 1.0 + 0.16 * j1 : 0.62 + 0.09 * j2);
+      const yRim = rimY + (tip ? -(drop * 0.1 + j2 * drop * 0.1) : drop * 0.05);
       const base = tip ? greenTip : greenNotch;
       const notchBlend = tip ? 0.0 : 0.35;
       rings[2].push(pushVertex(
-        cs * rRim, yRim, sn * rRim, cs, tip ? 0.4 : 0.58, sn,
-        mix(base[0], greenNotch[0], notchBlend) * fresh * lit,
-        mix(base[1], greenNotch[1], notchBlend) * fresh * lit,
-        mix(base[2], greenNotch[2], notchBlend) * fresh * lit, 1,
+        cs * rRim, yRim, sn * rRim, cs, tip ? 0.42 : 0.6, sn,
+        mix(base[0], greenNotch[0], notchBlend) * freshLit,
+        mix(base[1], greenNotch[1], notchBlend) * freshLit,
+        mix(base[2], greenNotch[2], notchBlend) * freshLit, 1,
+      ));
+
+      const rUnder = radius * (tip ? 0.36 + 0.05 * j2 : 0.28 + 0.04 * j1);
+      const yUnder = Math.max(0.012, rimY - drop * (tip ? 0.5 + 0.12 * j1 : 0.34 + 0.08 * j2));
+      const underShade = freshLit * (tip ? 0.92 : 0.82) * (0.88 + 0.2 * j2);
+      rings[3].push(pushVertex(
+        cs * rUnder, yUnder, sn * rUnder, cs * 0.85, -0.32, sn * 0.85,
+        mix(greenDeep[0], greenUnder[0], 0.6) * underShade,
+        mix(greenDeep[1], greenUnder[1], 0.6) * underShade,
+        mix(greenDeep[2], greenUnder[2], 0.6) * underShade, 1,
       ));
     }
 
@@ -1746,8 +1886,10 @@ function buildSpruceGeometry() {
       const top0 = rings[0][j], top1 = rings[0][j2];
       const mid0 = rings[1][j], mid1 = rings[1][j2];
       const rim0 = rings[2][j], rim1 = rings[2][j2];
+      const under0 = rings[3][j], under1 = rings[3][j2];
       indices.push(top0, mid0, top1, top1, mid0, mid1);
       indices.push(mid0, rim0, mid1, mid1, rim0, rim1);
+      indices.push(rim0, under0, rim1, rim1, under0, under1);
     }
   }
 
@@ -2019,6 +2161,9 @@ function transformViewInstances(out, src, origin, right, up, forward) {
 
 /* --------------------------- rig math helpers --------------------------- */
 
+const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
+const easeInOutCubic = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+
 function rigRotX(v, angle) {
   const c = Math.cos(angle), s = Math.sin(angle);
   return [v[0], v[1] * c - v[2] * s, v[1] * s + v[2] * c];
@@ -2149,12 +2294,15 @@ function solveLegIK(hip, forwardOffset, lift, side) {
 }
 
 // Builds a held tool around the right palm. `grip` is the palm centre and
-// `fore` the unit forearm direction, both in view-local space.
-function pushHeldItem(out, rig, itemId, grip, fore, time) {
+// `fore` the unit forearm direction, both in view-local space. `swing` holds
+// the 0..1 wind-up and strike weights for the tool-swing animation.
+function pushHeldItem(out, rig, itemId, grip, fore, time, swing = null) {
   const C = BODY_COLORS;
   const sway = reduceMotion
     ? 0
     : Math.sin(time * 1.3) * 0.006 + Math.sin(player.bobPhase) * 0.014 * clamp(player.strideAmount, 0, 1.2);
+  const wind = swing ? swing.windup : 0;
+  const ext = swing ? swing.extension : 0;
   const origin = [grip[0] - 0.008, grip[1] - 0.006, grip[2] - 0.014];
 
   const pushHandle = (frame, topY, gripBaseColor) => {
@@ -2168,7 +2316,11 @@ function pushHeldItem(out, rig, itemId, grip, fore, time) {
   };
 
   if (itemId === 'axe') {
-    const frame = rigAxes(-0.34 + sway * 0.4, 0.12, 0.38 + sway);
+    const frame = rigAxes(
+      -0.34 + sway * 0.4 + wind * 0.78 - ext * 1.15,
+      0.12 + sway * 0.2 + wind * 0.06 - ext * 0.16,
+      0.38 + sway + wind * 0.16 - ext * 0.28,
+    );
     const topY = 0.47;
     pushHandle(frame, topY, C.ropeDark);
 
@@ -2179,7 +2331,11 @@ function pushHeldItem(out, rig, itemId, grip, fore, time) {
 
     // The head is kept close to upright in view space so the cutting edge reads clearly.
     const headOrigin = rigFramePoint(origin, frame, 0, topY, 0);
-    const headFrame = rigAxes(-0.34 + sway * 0.3, 0.12, 0.05 + sway * 0.3);
+    const headFrame = rigAxes(
+      -0.34 + sway * 0.3 + wind * 0.6 - ext * 0.94,
+      0.12 + wind * 0.05 - ext * 0.12,
+      0.05 + sway * 0.3 + wind * 0.12 - ext * 0.2,
+    );
     pushItemBox(out, rig, headOrigin, headFrame, 0, 0, 0, 0.072, 0.126, 0.064, C.stoneDark);
     pushItemBox(out, rig, headOrigin, headFrame, -0.06, 0.008, 0.004, 0.08, 0.15, 0.054, C.stone);
     pushItemBox(out, rig, headOrigin, headFrame, -0.108, 0.012, 0.008, 0.074, 0.178, 0.04, C.stone);
@@ -2191,7 +2347,11 @@ function pushHeldItem(out, rig, itemId, grip, fore, time) {
   }
 
   if (itemId === 'pickaxe') {
-    const frame = rigAxes(-0.32 + sway * 0.4, 0.14, 0.34 + sway);
+    const frame = rigAxes(
+      -0.32 + sway * 0.4 + wind * 0.78 - ext * 1.08,
+      0.14 + sway * 0.2 + wind * 0.06 - ext * 0.14,
+      0.34 + sway + wind * 0.16 - ext * 0.24,
+    );
     const topY = 0.465;
     pushHandle(frame, topY, C.ropeDark);
 
@@ -2200,7 +2360,11 @@ function pushHeldItem(out, rig, itemId, grip, fore, time) {
     pushItemBox(out, rig, origin, frame, 0, topY - 0.08, 0, 0.06, 0.018, 0.058, C.ropeDark);
 
     const headOrigin = rigFramePoint(origin, frame, 0, topY, 0);
-    const headFrame = rigAxes(-0.3 + sway * 0.3, 0.14, 0.02 + sway * 0.3);
+    const headFrame = rigAxes(
+      -0.3 + sway * 0.3 + wind * 0.58 - ext * 0.88,
+      0.14 + wind * 0.05 - ext * 0.1,
+      0.02 + sway * 0.3 + wind * 0.12 - ext * 0.18,
+    );
     pushItemBox(out, rig, headOrigin, headFrame, 0, 0.01, 0, 0.078, 0.108, 0.064, C.stoneDark);
     for (const side of [-1, 1]) {
       pushItemBox(out, rig, headOrigin, headFrame, side * 0.072, 0.018, 0.002, 0.088, 0.08, 0.054, C.stone);
@@ -2213,7 +2377,11 @@ function pushHeldItem(out, rig, itemId, grip, fore, time) {
   }
 
   if (itemId === 'knife') {
-    const frame = rigAxes(-0.22 + sway * 0.3, 0.1, 0.6 + sway);
+    const frame = rigAxes(
+      -0.22 + sway * 0.3 + wind * 0.34 - ext * 0.95,
+      0.1 + sway * 0.2 + wind * 0.05 - ext * 0.24,
+      0.6 + sway + wind * 0.22 - ext * 0.44,
+    );
     pushItemBox(out, rig, origin, frame, 0, 0, 0, 0.042, 0.15, 0.04, C.ropeDark);
     pushItemBox(out, rig, origin, frame, 0, -0.074, 0, 0.046, 0.024, 0.044, C.woodDark);
     for (const wrapY of [-0.035, 0.004, 0.043]) {
@@ -2239,9 +2407,12 @@ function buildBodyInstances(pose, tanHalfFov, aspect, now) {
     eyeLift: pose.y - (rootY + EYE_HEIGHT),
     lateral: (pose.x - player.x) * c + (pose.z - player.z) * s,
   };
+  // Backward on the XZ plane is (-sin yaw, cos yaw); shifting along it keeps
+  // the hips behind the eye line without sliding the legs sideways as the
+  // walker turns. (Adding +s*BODY_BACK drifted them left/right with yaw.)
   const torsoRig = {
     ...rig,
-    ox: rig.ox + s * BODY_BACK,
+    ox: rig.ox - s * BODY_BACK,
     oz: rig.oz + c * BODY_BACK,
   };
   const out = [];
@@ -2314,12 +2485,38 @@ function buildBodyInstances(pose, tanHalfFov, aspect, now) {
   const camForward = [0, sinPitch, -cosPitch];
   const camLocal = [rig.lateral, eyeY, 0];
 
-  // Arms only appear while a hotbar slot holds an item. Empty slots leave the
-  // view clear, with no floating sleeves or hands.
+  // Strike animation: bare hands throw alternating jabs (only the active arm
+  // is drawn while the slot is empty); held tools wind up and chop or stab.
+  const strikeLive = strike.active && strike.toolId === heldId;
+  const punching = strikeLive && heldId === null;
+  const toolSwinging = strikeLive && heldId !== null;
+  const punchSide = strike.hand;
+  let strikeExt = 0;
+  let strikeWind = 0;
+  if (strikeLive) {
+    const p = clamp(strike.time / strike.duration, 0, 1);
+    if (p < 0.2) {
+      strikeWind = easeOutCubic(p / 0.2);
+    } else if (p < 0.42) {
+      const u = easeOutCubic((p - 0.2) / 0.22);
+      strikeWind = 1 - u;
+      strikeExt = u;
+    } else if (p < 0.56) {
+      strikeExt = 1;
+    } else {
+      strikeExt = 1 - easeInOutCubic((p - 0.56) / 0.44);
+    }
+  }
+  const toolSwing = toolSwinging ? { extension: strikeExt, windup: strikeWind } : null;
+
+  // Arms appear while a hotbar slot holds an item, and briefly during a bare
+  // fist punch. Otherwise empty slots leave the view clear.
   let gripPoint = null;
   let foreDir = null;
-  if (holding) {
+  if (holding || punching) {
     for (const side of [-1, 1]) {
+      const isPunchArm = punching && side === punchSide;
+      if (!holding && !isPunchArm) continue;
       const shoulder = [torsoX + side * 0.235, 1.402 + torsoY, BODY_BACK + 0.004];
 
       // Normalised screen anchors: sx in half-widths, sy in half-heights,
@@ -2330,15 +2527,52 @@ function buildBodyInstances(pose, tanHalfFov, aspect, now) {
       let sy = side > 0 ? -0.6 : -0.755;
       let depth = side > 0 ? 0.555 : 0.525;
 
-      const armSwing = side * swing * clamp(gait, 0, 1.3);
-      const swingGain = side > 0 ? 0.5 : 1;
-      depth += armSwing * 0.092 * swingGain;
-      sy -= Math.abs(armSwing) * 0.028;
-      sy += Math.sin(phase * 2 + 0.45) * 0.011 * clamp(gait, 0, 1.3);
-      sy += breath * 0.45;
-      sx += side * air * 0.05;
-      sy -= air * 0.12;
-      depth -= air * 0.03;
+      if (holding) {
+        const armSwing = side * swing * clamp(gait, 0, 1.3);
+        const swingGain = side > 0 ? 0.5 : 1;
+        depth += armSwing * 0.092 * swingGain;
+        sy -= Math.abs(armSwing) * 0.028;
+        sy += Math.sin(phase * 2 + 0.45) * 0.011 * clamp(gait, 0, 1.3);
+        sy += breath * 0.45;
+        sx += side * air * 0.05;
+        sy -= air * 0.12;
+        depth -= air * 0.03;
+      }
+
+      let armStraighten = 0;
+      if (isPunchArm) {
+        // Rise from the lower edge, cock back, then drive the fist toward the
+        // crosshair before easing home.
+        const baseSx = side * 0.52;
+        const baseSy = -0.74;
+        const baseDepth = 0.5;
+        const windSx = side * 0.58;
+        const windSy = -0.68;
+        const windDepth = 0.42;
+        const hitSx = side * 0.028;
+        const hitSy = -0.145;
+        const hitDepth = 0.76;
+        sx = baseSx + (windSx - baseSx) * strikeWind + (hitSx - baseSx) * strikeExt;
+        sy = baseSy + (windSy - baseSy) * strikeWind + (hitSy - baseSy) * strikeExt;
+        depth = baseDepth + (windDepth - baseDepth) * strikeWind + (hitDepth - baseDepth) * strikeExt;
+        armStraighten = strikeExt;
+      } else if (toolSwinging && side > 0) {
+        // Right hand leads the tool: wind up high/back, then chop down through
+        // the centre (or snap forward for a knife stab).
+        const baseSx = sx, baseSy = sy, baseDepth = depth;
+        let windSx, windSy, windDepth, hitSx, hitSy, hitDepth;
+        if (heldId === 'knife') {
+          windSx = 0.44; windSy = -0.56; windDepth = 0.42;
+          hitSx = 0.07; hitSy = -0.2; hitDepth = 0.8;
+        } else {
+          windSx = 0.46; windSy = -0.18; windDepth = 0.44;
+          hitSx = 0.13; hitSy = -0.52; hitDepth = 0.72;
+        }
+        sx = baseSx + (windSx - baseSx) * strikeWind + (hitSx - baseSx) * strikeExt;
+        sy = baseSy + (windSy - baseSy) * strikeWind + (hitSy - baseSy) * strikeExt;
+        depth = baseDepth + (windDepth - baseDepth) * strikeWind + (hitDepth - baseDepth) * strikeExt;
+        armStraighten = strikeExt * 0.65;
+      }
 
       const xc = sx * depth * tanHalfFov * armAspect;
       const yc = sy * depth * tanHalfFov;
@@ -2347,9 +2581,9 @@ function buildBodyInstances(pose, tanHalfFov, aspect, now) {
         camLocal[1] + camRight[1] * xc + camUp[1] * yc + camForward[1] * depth,
         camLocal[2] + camRight[2] * xc + camUp[2] * yc + camForward[2] * depth,
       ];
-      const mixT = 0.34;
-      const elbowOut = side * (0.078 * fovScale + air * 0.05);
-      const elbowDown = 0.185 * fovScale;
+      const mixT = 0.34 + armStraighten * 0.15;
+      const elbowOut = side * (0.078 * fovScale + air * 0.05) * (1 - armStraighten * 0.82);
+      const elbowDown = 0.185 * fovScale * (1 - armStraighten * 0.82);
       const elbow = [
         shoulder[0] + (wrist[0] - shoulder[0]) * mixT + camRight[0] * elbowOut - camUp[0] * elbowDown - camForward[0] * 0.022,
         shoulder[1] + (wrist[1] - shoulder[1]) * mixT + camRight[1] * elbowOut - camUp[1] * elbowDown - camForward[1] * 0.022,
@@ -2363,24 +2597,32 @@ function buildBodyInstances(pose, tanHalfFov, aspect, now) {
       const fl = Math.hypot(fdx, fdy, fdz) || 1;
       const fore = [fdx / fl, fdy / fl, fdz / fl];
 
-      // Elbow patch, knit cuff and rounded hand.
+      // Elbow patch, knit cuff and rounded hand. A punching hand closes into a
+      // slightly larger fist with a knuckle ridge.
       const patchEnd = [elbow[0] + fore[0] * 0.085, elbow[1] + fore[1] * 0.085, elbow[2] + fore[2] * 0.085];
       pushRigSegment(out, rig, elbow, patchEnd, 0.122, 0.134, BODY_COLORS.jacketDark);
       const cuffStart = [wrist[0] - fore[0] * 0.07, wrist[1] - fore[1] * 0.07, wrist[2] - fore[2] * 0.07];
       const cuffEnd = [wrist[0] + fore[0] * 0.005, wrist[1] + fore[1] * 0.005, wrist[2] + fore[2] * 0.005];
       pushRigSegment(out, rig, cuffStart, cuffEnd, 0.124, 0.134, BODY_COLORS.jacketDark);
 
-      const rightHolding = side > 0;
-      const handLength = rightHolding ? 0.108 : 0.12;
+      const rightHolding = side > 0 && holding;
+      const isFist = isPunchArm;
+      const handLength = isFist ? 0.098 : (rightHolding ? 0.108 : 0.12);
+      const handWidth = isFist ? 0.112 : (rightHolding ? 0.094 : 0.08);
+      const handDepth = isFist ? 0.118 : (rightHolding ? 0.104 : 0.088);
       const handEnd = [wrist[0] + fore[0] * handLength, wrist[1] + fore[1] * handLength, wrist[2] + fore[2] * handLength];
-      pushRigSegment(out, rig, wrist, handEnd, rightHolding ? 0.094 : 0.08, rightHolding ? 0.104 : 0.088, BODY_COLORS.skin);
-      // Thumb resting on the inner side of the palm.
+      pushRigSegment(out, rig, wrist, handEnd, handWidth, handDepth, BODY_COLORS.skin);
+      if (isFist) {
+        const knuckleEnd = [handEnd[0] + fore[0] * 0.022, handEnd[1] + fore[1] * 0.022, handEnd[2] + fore[2] * 0.022];
+        pushRigSegment(out, rig, handEnd, knuckleEnd, 0.104, 0.108, BODY_COLORS.skin);
+      }
+      // Thumb resting on the inner side of the palm (tucked across a fist).
       const palm = [wrist[0] + fore[0] * 0.06, wrist[1] + fore[1] * 0.06, wrist[2] + fore[2] * 0.06];
-      const thumbA = [palm[0] - side * 0.035, palm[1] + 0.006, palm[2] - 0.006];
-      const thumbB = [palm[0] - side * 0.052, palm[1] + 0.028, palm[2] - 0.032];
-      pushRigSegment(out, rig, thumbA, thumbB, 0.034, 0.038, BODY_COLORS.skin);
+      const thumbA = [palm[0] - side * (isFist ? 0.042 : 0.035), palm[1] + (isFist ? 0.024 : 0.006), palm[2] - 0.006];
+      const thumbB = [palm[0] - side * (isFist ? 0.03 : 0.052), palm[1] + (isFist ? 0.008 : 0.028), palm[2] - 0.036];
+      pushRigSegment(out, rig, thumbA, thumbB, 0.036, 0.04, BODY_COLORS.skin);
 
-      if (side > 0) {
+      if (side > 0 && holding) {
         gripPoint = [wrist[0] + fore[0] * 0.07, wrist[1] + fore[1] * 0.07 + 0.008, wrist[2] + fore[2] * 0.07 - 0.012];
         foreDir = fore;
       }
@@ -2397,7 +2639,7 @@ function buildBodyInstances(pose, tanHalfFov, aspect, now) {
     const gripView = [dot(rel, camRight), dot(rel, camUp), -dot(rel, camForward)];
     const foreView = [dot(foreDir, camRight), dot(foreDir, camUp), -dot(foreDir, camForward)];
     const itemOut = [];
-    pushHeldItem(itemOut, { c: 1, s: 0, ox: 0, oy: 0, oz: 0 }, heldId, gripView, foreView, time);
+    pushHeldItem(itemOut, { c: 1, s: 0, ox: 0, oy: 0, oz: 0 }, heldId, gripView, foreView, time, toolSwing);
     // The view-space model is placed straight into the world, matching the
     // space the limb instances were written in.
     const toWorld = (v) => [c * v[0] - s * v[2], v[1], s * v[0] + c * v[2]];
@@ -2902,6 +3144,7 @@ function applyWorldLayout(seed) {
 }
 
 function resetWalk() {
+  cancelStrike();
   resetLoadout();
   player.x = 0;
   player.z = 0;
@@ -3039,6 +3282,7 @@ function resetInputs() {
   look.pointerId = null;
   resetJoystick();
   jumpBtn.classList.remove('is-pressed');
+  cancelStrike();
 }
 
 function updateJoystickFromEvent(event) {
@@ -3118,11 +3362,39 @@ jumpBtn.addEventListener('pointerup', releaseJump);
 jumpBtn.addEventListener('pointercancel', releaseJump);
 jumpBtn.addEventListener('pointerleave', releaseJump);
 
+function pressPunch() {
+  if (state !== 'playing') return;
+  triggerStrike();
+  punchBtn.classList.add('is-pressed');
+}
+
+function releasePunch() {
+  punchBtn.classList.remove('is-pressed');
+}
+
+punchBtn.addEventListener('pointerdown', (event) => {
+  if (state !== 'playing') return;
+  event.preventDefault();
+  event.stopPropagation();
+  pressPunch();
+});
+punchBtn.addEventListener('pointerup', releasePunch);
+punchBtn.addEventListener('pointercancel', releasePunch);
+punchBtn.addEventListener('pointerleave', releasePunch);
+
 // Look controls: touch drag, mouse drag fallback, and captured-mouse look.
+// While the mouse is captured, the left button throws a punch / swings instead.
 canvas.addEventListener('pointerdown', (event) => {
   if (state !== 'playing') return;
   if (event.pointerType === 'mouse') {
-    if (pointerLocked || event.button !== 0) return;
+    if (pointerLocked) {
+      if (event.button === 0 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        event.preventDefault();
+        triggerStrike();
+      }
+      return;
+    }
+    if (event.button !== 0) return;
   }
   if (look.pointerId !== null) return;
 
@@ -3257,6 +3529,11 @@ window.addEventListener('keydown', (event) => {
     return;
   }
 
+  if (event.code === 'KeyF') {
+    triggerStrike();
+    return;
+  }
+
   keys.add(event.code);
   if (event.code === 'Space') jumpBuffer = JUMP_BUFFER_TIME;
 });
@@ -3353,6 +3630,15 @@ qualitySelect.addEventListener('change', () => {
    -------------------------------------------------------------------------- */
 
 function update(dt) {
+  // ---- Strike timer (punch / held tool swing) ----
+  if (strike.active) {
+    strike.time += dt;
+    if (strike.time >= strike.duration) {
+      strike.active = false;
+      strike.time = 0;
+    }
+  }
+
   // ---- Gather movement input ----
   let inputX = 0;
   let inputZ = 0;
