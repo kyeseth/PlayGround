@@ -144,6 +144,11 @@ let lastHotbarWheel = -Infinity;
 
 // Active punch or tool swing. A bare hand punches with alternating fists; a
 // held tool swings in the right hand. Timers advance only while playing.
+const MAX_TREE_DENTS = 8;
+const PUNCH_REACH = 2.55;
+const PUNCH_RECOIL_DAMAGE = 2;
+const STRIKE_IMPACT_AT = 0.42;
+
 const strike = {
   active: false,
   time: 0,
@@ -151,6 +156,7 @@ const strike = {
   toolId: null,
   hand: 1,
   lastHand: -1,
+  hitApplied: false,
 };
 
 function playStrikePulse() {
@@ -168,6 +174,7 @@ function triggerStrike() {
   const item = getSelectedItem();
   strike.active = true;
   strike.time = 0;
+  strike.hitApplied = false;
   strike.toolId = item ? item.id : null;
   if (item) {
     strike.duration = item.id === 'knife' ? 0.4
@@ -184,6 +191,7 @@ function triggerStrike() {
 function cancelStrike() {
   strike.active = false;
   strike.time = 0;
+  strike.hitApplied = false;
   if (punchBtn) punchBtn.classList.remove('is-pressed');
   if (crosshair) crosshair.classList.remove('is-striking');
 }
@@ -1232,6 +1240,15 @@ layout(location = 2) in vec4 aColor; // rgb tint/base colour + kind (0 bark, 1 n
 layout(location = 3) in vec3 aInstancePos;
 layout(location = 4) in vec4 aInstance; // height scale, width scale, rotation, tint bias
 layout(location = 5) in vec4 aPart; // atlas uv, canopy shade, variation
+layout(location = 6) in vec4 aDent0; // punched dents: local centre (xyz) + radius (w)
+layout(location = 7) in vec4 aDent1;
+layout(location = 8) in vec4 aDent2;
+layout(location = 9) in vec4 aDent3;
+layout(location = 10) in vec4 aDent4;
+layout(location = 11) in vec4 aDent5;
+layout(location = 12) in vec4 aDent6;
+layout(location = 13) in vec4 aDent7;
+layout(location = 14) in float aDentCount;
 
 uniform mat4 uViewProj;
 uniform vec3 uCamPos;
@@ -1256,6 +1273,18 @@ out vec3 vWorld;
 out vec3 vLocal;
 out vec3 vFogColor;
 out float vFog;
+out float vDent;
+
+void applyDent(vec4 dent, vec3 p, float axisRadius, inout float inward, inout float pit) {
+  float r = dent.w;
+  if (r <= 0.0) return;
+  float q = length(p - dent.xyz) / r;
+  if (q >= 1.0) return;
+  float fall = 1.0 - q;
+  float bowl = smoothstep(0.0, 0.55, fall);
+  inward = max(inward, bowl * min(r * 0.9, axisRadius * 0.55));
+  pit = max(pit, smoothstep(0.0, 0.38, fall));
+}
 
 void main() {
   float scale = aInstance.x;
@@ -1264,7 +1293,28 @@ void main() {
   float tintBias = aInstance.w;
   float c = cos(rot), s = sin(rot);
 
-  vec3 local = vec3(aPos.x * widthScale, aPos.y, aPos.z * widthScale) * scale;
+  // Trunk punches press the bark inward around each dent centre, cutting a
+  // real concave bowl into the flared lower trunk while leaving the crown alone.
+  vec3 scaledPos = vec3(aPos.x * widthScale, aPos.y, aPos.z * widthScale);
+  float axisRadius = length(scaledPos.xz);
+  float dentInward = 0.0;
+  float dentPit = 0.0;
+  int dentCount = int(aDentCount + 0.5);
+  if (dentCount > 0 && aColor.a < 0.5 && axisRadius > 0.0005 && axisRadius < 0.09) {
+    applyDent(aDent0, scaledPos, axisRadius, dentInward, dentPit);
+    if (dentCount > 1) applyDent(aDent1, scaledPos, axisRadius, dentInward, dentPit);
+    if (dentCount > 2) applyDent(aDent2, scaledPos, axisRadius, dentInward, dentPit);
+    if (dentCount > 3) applyDent(aDent3, scaledPos, axisRadius, dentInward, dentPit);
+    if (dentCount > 4) applyDent(aDent4, scaledPos, axisRadius, dentInward, dentPit);
+    if (dentCount > 5) applyDent(aDent5, scaledPos, axisRadius, dentInward, dentPit);
+    if (dentCount > 6) applyDent(aDent6, scaledPos, axisRadius, dentInward, dentPit);
+    if (dentCount > 7) applyDent(aDent7, scaledPos, axisRadius, dentInward, dentPit);
+  }
+  vec3 localShape = scaledPos;
+  if (dentInward > 0.0) {
+    localShape.xz -= (scaledPos.xz / axisRadius) * dentInward;
+  }
+  vec3 local = localShape * scale;
   vec3 rotated = vec3(local.x * c - local.z * s, local.y, local.x * s + local.z * c);
   vec3 world = aInstancePos + rotated;
 
@@ -1282,6 +1332,7 @@ void main() {
   vNormal = vec3(aNormal.x * c - aNormal.z * s, aNormal.y, aNormal.x * s + aNormal.z * c);
   vWorld = world;
   vLocal = aPos;
+  vDent = aColor.a < 0.5 ? dentPit : 0.0;
   vColor = aColor.rgb;
   vKind = aColor.a;
   vUv = aPart.xy;
@@ -1323,6 +1374,7 @@ in vec3 vWorld;
 in vec3 vLocal;
 in vec3 vFogColor;
 in float vFog;
+in float vDent;
 
 uniform vec3 uCamPos;
 uniform vec3 uLightDir;
@@ -1421,12 +1473,24 @@ void main() {
       * smoothstep(0.48, 0.80, fbm3(vec3(vLocal.x * 30.0 + 5.0, vLocal.y * 15.0, vLocal.z * 30.0)));
     barkCol = mix(barkCol, vec3(0.17, 0.21, 0.10), mossMask * 0.34 * detail);
 
+    // Fresh punched wounds: torn pale wood around the rim, a dark hollow in the
+    // centre where the trunk has caved in.
+    float wound = clamp(vDent, 0.0, 1.0);
+    if (wound > 0.001) {
+      float splinter = fbm3(vec3(vLocal.x * 170.0, vLocal.y * 90.0, vLocal.z * 170.0) + 7.3);
+      vec3 freshWood = vec3(0.64, 0.47, 0.27) * mix(0.68, 1.30, splinter);
+      vec3 holeDark = vec3(0.050, 0.036, 0.025);
+      barkCol = mix(barkCol, freshWood, smoothstep(0.03, 0.30, wound) * 0.92);
+      barkCol = mix(barkCol, holeDark, smoothstep(0.36, 0.88, wound) * 0.95);
+    }
+
     float ndl = max(dot(n, uLightDir), 0.0);
     float sky = n.y * 0.5 + 0.5;
     float key = ndl * 0.76 + 0.13;
     float fill = 0.40 + 0.22 * sky;
     vec3 lit = barkCol * (key * uKeyColor + fill * uAmbientColor);
     lit += barkCol * uKeyColor * vec3(0.10, 0.085, 0.06) * pow(ndl, 2.0);
+    lit *= mix(1.0, 0.62, smoothstep(0.30, 0.9, wound));
     col = lit;
   }
 
@@ -1957,6 +2021,33 @@ let activeTreeCellX = NaN;
 let activeTreeCellZ = NaN;
 let treeInstancesDirty = true;
 
+// Per-tree damage persists across forest-cell rebuilds until the walk resets.
+const treeDamage = new Map();
+
+function getTreeDamage(tree) {
+  let damage = treeDamage.get(tree.id);
+  if (!damage) {
+    damage = { health: tree.maxHealth, maxHealth: tree.maxHealth, dents: [] };
+    treeDamage.set(tree.id, damage);
+  }
+  return damage;
+}
+
+function resetTreeDamage() {
+  treeDamage.clear();
+  activeTrees = [];
+  activeTreeCellX = NaN;
+  activeTreeCellZ = NaN;
+  treeInstancesDirty = true;
+}
+
+// Normalised radius of the visual trunk at a given normalised height, matching
+// the geometry profile closely enough to place wounds on the bark surface.
+function trunkRadiusNorm(y) {
+  const yy = clamp(y, 0, 0.99);
+  return 0.045 * Math.pow(Math.max(0.04, 1 - yy), 0.72) + 0.015 * Math.max(0, 1 - yy / 0.075);
+}
+
 function treeCellHash(cx, cz, salt) {
   const treeSeed = worldLayout.treeSeed;
   return hash2(
@@ -1998,7 +2089,11 @@ function treeForCell(cx, cz) {
   if (!sapling && treeCellHash(cx, cz, 6) > 0.9) {
     height = 13.0 + treeCellHash(cx, cz, 7) * 2.0;
   }
+  const maxHealth = sapling
+    ? 3
+    : Math.min(MAX_TREE_DENTS, Math.max(4, Math.round(4 + (height - 7.2) * 0.8)));
   return {
+    id: `${cx}:${cz}`,
     x,
     z,
     y: terrainHeight(x, z),
@@ -2008,6 +2103,7 @@ function treeForCell(cx, cz) {
     rotation: treeCellHash(cx, cz, 9) * Math.PI * 2,
     tint: treeCellHash(cx, cz, 10) * 2 - 1,
     radius: height * 0.032 + (sapling ? 0.16 : 0.24),
+    maxHealth,
   };
 }
 
@@ -2027,6 +2123,9 @@ function ensureActiveTrees(camX, camZ) {
       const tree = treeForCell(gx, gz);
       if (!tree) continue;
       if (Math.hypot(tree.x - camX, tree.z - camZ) > maxDist) continue;
+      const damage = getTreeDamage(tree);
+      if (damage.health <= 0) continue;
+      tree.damage = damage;
       trees.push(tree);
     }
   }
@@ -2059,6 +2158,122 @@ function resolveTreeCollisions() {
       player.x += minDist;
     }
   }
+}
+
+function findTreePunchTarget() {
+  ensureActiveTrees(player.x, player.z);
+  const eyeY = terrainHeight(player.x, player.z) + EYE_HEIGHT + player.jumpY;
+  const cosPitch = Math.cos(player.pitch);
+  const dirX = Math.sin(player.yaw) * cosPitch;
+  const dirY = Math.sin(player.pitch);
+  const dirZ = -Math.cos(player.yaw) * cosPitch;
+  const horizSq = dirX * dirX + dirZ * dirZ;
+  if (horizSq < 1e-5) return null;
+  const horiz = Math.sqrt(horizSq);
+  const ux = dirX / horiz;
+  const uz = dirZ / horiz;
+
+  let best = null;
+  let bestT = Infinity;
+  for (let i = 0; i < activeTrees.length; i++) {
+    const tree = activeTrees[i];
+    if (!tree.damage || tree.damage.health <= 0) continue;
+    const toX = tree.x - player.x;
+    const toZ = tree.z - player.z;
+    if (Math.hypot(toX, toZ) > PUNCH_REACH + tree.radius + 1.2) continue;
+
+    // Closest point on the horizontal aim ray to the trunk axis.
+    const s0 = toX * ux + toZ * uz;
+    if (s0 < 0.08) continue;
+    const t = s0 / horiz;
+    if (t > PUNCH_REACH || t >= bestT) continue;
+
+    const yNorm = (eyeY + dirY * t - tree.y) / tree.height;
+    const maxNorm = Math.min(0.86, 2.55 / tree.height);
+    if (yNorm < 0.03 || yNorm > maxNorm) continue;
+
+    const surfaceR = trunkRadiusNorm(yNorm) * tree.height * tree.width;
+    const perp = Math.abs(toX * uz - toZ * ux);
+    if (perp > surfaceR + 0.09) continue;
+
+    // Pull the hit point to the front of the trunk where the ray meets the bark.
+    const inside = Math.max(0, surfaceR * surfaceR - perp * perp);
+    const sFront = Math.max(0.02, s0 - Math.sqrt(inside));
+    const tFront = sFront / horiz;
+    const frontY = eyeY + dirY * tFront;
+    const frontNorm = (frontY - tree.y) / tree.height;
+    if (frontNorm < 0.03 || frontNorm > maxNorm) continue;
+
+    bestT = tFront;
+    best = {
+      tree,
+      x: player.x + dirX * tFront,
+      y: frontY,
+      z: player.z + dirZ * tFront,
+      yNorm: frontNorm,
+      surfaceR: trunkRadiusNorm(frontNorm) * tree.height * tree.width,
+    };
+  }
+  return best;
+}
+
+function resolveStrikeImpact() {
+  if (state !== 'playing') return false;
+  const target = findTreePunchTarget();
+  if (!target) return false;
+  const { tree, yNorm, surfaceR } = target;
+  const damage = tree.damage;
+  if (!damage || damage.health <= 0) return false;
+
+  // Snap the wound centre onto the bark facing the walker.
+  const relX = target.x - tree.x;
+  const relZ = target.z - tree.z;
+  const relLen = Math.hypot(relX, relZ) || 1;
+  const px = tree.x + (relX / relLen) * surfaceR;
+  const pz = tree.z + (relZ / relLen) * surfaceR;
+  const cos = Math.cos(tree.rotation);
+  const sin = Math.sin(tree.rotation);
+  const wx = px - tree.x;
+  const wz = pz - tree.z;
+  const localX = wx * cos + wz * sin;
+  const localZ = -wx * sin + wz * cos;
+  const dentRadiusWorld = clamp(0.10 + tree.height * 0.005, 0.10, 0.17);
+  const dent = {
+    x: localX / tree.height,
+    y: yNorm,
+    z: localZ / tree.height,
+    r: dentRadiusWorld / tree.height,
+  };
+  if (damage.dents.length < MAX_TREE_DENTS) damage.dents.push(dent);
+  else damage.dents[damage.dents.length - 1] = dent;
+
+  const bareHand = strike.toolId === null;
+  const hitPower = bareHand ? 1 : (strike.toolId === 'stone' ? 2 : 1);
+  damage.health = Math.max(0, damage.health - hitPower);
+  treeInstancesDirty = true;
+
+  if (bareHand) {
+    player.health = Math.max(0, player.health - PUNCH_RECOIL_DAMAGE);
+    if (healthVital) {
+      healthVital.classList.remove('is-hurt');
+      void healthVital.offsetWidth;
+      healthVital.classList.add('is-hurt');
+    }
+    if (player.health <= 0) {
+      resetWalk();
+      showPickupToast('Ouch — your hands gave out. Back at the clearing.');
+      return true;
+    }
+  }
+
+  if (damage.health <= 0) {
+    const index = activeTrees.indexOf(tree);
+    if (index !== -1) activeTrees.splice(index, 1);
+    treeInstancesDirty = true;
+    showPickupToast('The trunk cracks and the tree breaks apart!');
+  }
+  updateHud();
+  return false;
 }
 
 /* --------------------------------------------------------------------------
@@ -2647,8 +2862,10 @@ function buildSpruceGeometry() {
   };
 
   // ----- Trunk: flared, buttressed base and a bare, dark-brown lower stem -----
-  const trunkSides = 12;
-  const trunkRings = [
+  // The lower stem is finely tessellated so punched dents can cut real concave
+  // holes into the bark; the hidden upper stem can stay coarse.
+  const trunkSides = 28;
+  const trunkControls = [
     { y: -0.055, r: 0.063, flare: 1.0, tone: 0.66, moss: 0.26 },
     { y: 0.005, r: 0.051, flare: 0.28, tone: 0.76, moss: 0.18 },
     { y: 0.075, r: 0.0445, flare: 0.09, tone: 0.86, moss: 0.09 },
@@ -2660,6 +2877,24 @@ function buildSpruceGeometry() {
     { y: 0.90, r: 0.0085, flare: 0.0, tone: 0.86, moss: 0.0 },
     { y: 1.0, r: 0.0022, flare: 0.0, tone: 0.84, moss: 0.0 },
   ];
+  const trunkProfileAt = (y) => {
+    for (let i = 0; i < trunkControls.length - 1; i++) {
+      const a = trunkControls[i], b = trunkControls[i + 1];
+      if (y <= b.y) {
+        const t = clamp01((y - a.y) / Math.max(1e-6, b.y - a.y));
+        return {
+          y,
+          r: mix(a.r, b.r, t), flare: mix(a.flare, b.flare, t),
+          tone: mix(a.tone, b.tone, t), moss: mix(a.moss, b.moss, t),
+        };
+      }
+    }
+    return { ...trunkControls[trunkControls.length - 1], y };
+  };
+  const trunkYs = [-0.055, 0.005, 0.03];
+  for (let y = 0.05; y < 0.455; y += 0.012) trunkYs.push(Math.round(y * 10000) / 10000);
+  for (const y of [0.46, 0.62, 0.78, 0.90, 1.0]) trunkYs.push(y);
+  const trunkRings = trunkYs.map(trunkProfileAt);
   const trunkIndex = [];
   for (let r = 0; r < trunkRings.length; r++) {
     const ring = trunkRings[r];
@@ -2932,16 +3167,27 @@ function createTreeMesh(gl) {
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, geometry.indices, gl.STATIC_DRAW);
 
-  // Instance stream: position (vec3) + height, width, rotation, tint (vec4).
+  // Instance stream: position (vec3) + height, width, rotation, tint (vec4)
+  // followed by up to eight punched dents (local centre xyz + radius w).
+  const instanceStride = 7 + MAX_TREE_DENTS * 4 + 1;
   const instanceBuffer = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, instanceBuffer);
-  gl.bufferData(gl.ARRAY_BUFFER, 7 * 4, gl.DYNAMIC_DRAW);
+  gl.bufferData(gl.ARRAY_BUFFER, instanceStride * 4, gl.DYNAMIC_DRAW);
   gl.enableVertexAttribArray(3);
-  gl.vertexAttribPointer(3, 3, gl.FLOAT, false, 7 * 4, 0);
+  gl.vertexAttribPointer(3, 3, gl.FLOAT, false, instanceStride * 4, 0);
   gl.vertexAttribDivisor(3, 1);
   gl.enableVertexAttribArray(4);
-  gl.vertexAttribPointer(4, 4, gl.FLOAT, false, 7 * 4, 3 * 4);
+  gl.vertexAttribPointer(4, 4, gl.FLOAT, false, instanceStride * 4, 3 * 4);
   gl.vertexAttribDivisor(4, 1);
+  for (let d = 0; d < MAX_TREE_DENTS; d++) {
+    const location = 6 + d;
+    gl.enableVertexAttribArray(location);
+    gl.vertexAttribPointer(location, 4, gl.FLOAT, false, instanceStride * 4, (7 + d * 4) * 4);
+    gl.vertexAttribDivisor(location, 1);
+  }
+  gl.enableVertexAttribArray(14);
+  gl.vertexAttribPointer(14, 1, gl.FLOAT, false, instanceStride * 4, (7 + MAX_TREE_DENTS * 4) * 4);
+  gl.vertexAttribDivisor(14, 1);
   gl.bindVertexArray(null);
 
   return { vao, indexCount: geometry.indices.length, instanceBuffer, instanceCount: 0 };
@@ -2950,10 +3196,11 @@ function createTreeMesh(gl) {
 function uploadTreeInstances(current) {
   const { gl, treeMesh } = current;
   const count = activeTrees.length;
-  const data = new Float32Array(Math.max(1, count) * 7);
+  const stride = 7 + MAX_TREE_DENTS * 4 + 1;
+  const data = new Float32Array(Math.max(1, count) * stride);
   for (let i = 0; i < count; i++) {
     const tree = activeTrees[i];
-    const o = i * 7;
+    const o = i * stride;
     data[o] = tree.x;
     data[o + 1] = tree.y;
     data[o + 2] = tree.z;
@@ -2961,6 +3208,23 @@ function uploadTreeInstances(current) {
     data[o + 4] = tree.width;
     data[o + 5] = tree.rotation;
     data[o + 6] = tree.tint;
+    const dents = tree.damage ? tree.damage.dents : null;
+    for (let d = 0; d < MAX_TREE_DENTS; d++) {
+      const base = o + 7 + d * 4;
+      const dent = dents && dents[d];
+      if (dent) {
+        data[base] = dent.x;
+        data[base + 1] = dent.y;
+        data[base + 2] = dent.z;
+        data[base + 3] = dent.r;
+      } else {
+        data[base] = 0;
+        data[base + 1] = -100;
+        data[base + 2] = 0;
+        data[base + 3] = 0;
+      }
+    }
+    data[o + 7 + MAX_TREE_DENTS * 4] = dents ? Math.min(dents.length, MAX_TREE_DENTS) : 0;
   }
   gl.bindBuffer(gl.ARRAY_BUFFER, treeMesh.instanceBuffer);
   gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
@@ -4354,10 +4618,7 @@ function applyWorldLayout(seed) {
   TREE_FOREST.midOffset = worldLayout.forestMidOffset.slice();
   worldGrassSeeds = worldLayout.grassSeeds.slice();
 
-  activeTrees = [];
-  activeTreeCellX = NaN;
-  activeTreeCellZ = NaN;
-  treeInstancesDirty = true;
+  resetTreeDamage();
   rebuildGrassLayers();
   resetPickups();
   updateWorldLabels();
@@ -4367,6 +4628,7 @@ function resetWalk() {
   cancelStrike();
   resetLoadout();
   resetPickups();
+  resetTreeDamage();
   player.x = 0;
   player.z = 0;
   player.yaw = 0;
@@ -4897,6 +5159,10 @@ function update(dt) {
   // ---- Strike timer (punch / held tool swing) ----
   if (strike.active) {
     strike.time += dt;
+    if (!strike.hitApplied && strike.time >= strike.duration * STRIKE_IMPACT_AT) {
+      strike.hitApplied = true;
+      if (resolveStrikeImpact()) return;
+    }
     if (strike.time >= strike.duration) {
       strike.active = false;
       strike.time = 0;

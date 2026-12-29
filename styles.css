@@ -919,6 +919,19 @@ kbd {
   animation: vitalPulse 0.9s ease-in-out infinite;
 }
 
+.vital--health.is-hurt .vital__fill {
+  animation: vitalHurt 0.3s ease-out;
+}
+
+.vital--health.is-hurt .vital__icon {
+  animation: vitalHurt 0.3s ease-out;
+}
+
+@keyframes vitalHurt {
+  0% { filter: brightness(1.8); opacity: 0.45; }
+  100% { filter: none; opacity: 1; }
+}
+
 .vital--stamina.is-exhausted .vital__label {
   color: #ffb59c;
 }
