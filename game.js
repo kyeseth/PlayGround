@@ -135,6 +135,21 @@ const ITEM_DEFS = {
       <path d="M14.4 16.4c1.3-.1 2.5-.6 3.4-1.5" opacity=".45"/>
     </svg>`,
   },
+  logs: {
+    id: 'logs',
+    name: 'Wood Logs',
+    maxStack: 100,
+    detail: 'Fresh spruce logs cut from a felled trunk. Stacks up to 100.',
+    icon: `<svg class="item-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="3.6" y="13.2" width="16.8" height="6" rx="3"/>
+      <circle cx="6.8" cy="16.2" r="1.9"/>
+      <circle cx="6.8" cy="16.2" r="0.55" opacity=".55"/>
+      <rect x="6.2" y="7.1" width="14.2" height="5.4" rx="2.7"/>
+      <circle cx="9" cy="9.8" r="1.65"/>
+      <circle cx="9" cy="9.8" r="0.5" opacity=".55"/>
+      <path d="M12.8 15.2h5.4M14.2 9.3h4.2" opacity=".5"/>
+    </svg>`,
+  },
 };
 
 const hotbarItems = new Array(HOTBAR_SIZE).fill(null);
@@ -148,6 +163,14 @@ const MAX_TREE_DENTS = 8;
 const PUNCH_REACH = 2.55;
 const PUNCH_RECOIL_DAMAGE = 2;
 const STRIKE_IMPACT_AT = 0.42;
+
+// Trees take twenty 5-damage hits. At zero health a jagged crack opens around
+// the lower trunk, the tree holds for a beat, then topples and yields logs.
+const TREE_MAX_HEALTH = 100;
+const PUNCH_DAMAGE = 5;
+const TREE_FALL_CRACK_HOLD = 0.42;
+const TREE_FALL_DURATION = 1.2;
+const TREE_FALL_LINGER = 2.6;
 
 const strike = {
   active: false,
@@ -280,19 +303,13 @@ function countItemInPack(itemId) {
 }
 
 // Gather pickups stow into the pack, topping up existing stacks of the same
-// item before opening a new slot. The hotbar is left alone.
-function addItemToInventory(itemId, amount = 1) {
-  if (!ITEM_DEFS[itemId] || amount <= 0) return false;
+// item before opening a new slot. The hotbar is left alone. Returns how many
+// pieces fit, so callers can report a partially full pack.
+function addItemsToInventory(itemId, amount = 1) {
+  if (!ITEM_DEFS[itemId] || amount <= 0) return 0;
   const maxStack = stackMax(itemId);
-  let capacity = 0;
-  for (let i = 0; i < inventoryItems.length; i++) {
-    const stack = inventoryItems[i];
-    if (!stack) capacity += maxStack;
-    else if (stack.id === itemId && maxStack > 1) capacity += Math.max(0, maxStack - stack.count);
-  }
-  if (capacity < amount) return false;
-
   let remaining = amount;
+  let added = 0;
   if (maxStack > 1) {
     for (let i = 0; i < inventoryItems.length && remaining > 0; i++) {
       const stack = inventoryItems[i];
@@ -300,6 +317,7 @@ function addItemToInventory(itemId, amount = 1) {
       const moved = Math.min(maxStack - stack.count, remaining);
       stack.count += moved;
       remaining -= moved;
+      added += moved;
     }
   }
   for (let i = 0; i < inventoryItems.length && remaining > 0; i++) {
@@ -307,8 +325,13 @@ function addItemToInventory(itemId, amount = 1) {
     const moved = Math.min(maxStack, remaining);
     inventoryItems[i] = makeStack(itemId, moved);
     remaining -= moved;
+    added += moved;
   }
-  return remaining === 0;
+  return added;
+}
+
+function addItemToInventory(itemId, amount = 1) {
+  return addItemsToInventory(itemId, amount) === amount;
 }
 
 function resetLoadout() {
@@ -1249,6 +1272,7 @@ layout(location = 11) in vec4 aDent5;
 layout(location = 12) in vec4 aDent6;
 layout(location = 13) in vec4 aDent7;
 layout(location = 14) in float aDentCount;
+layout(location = 15) in vec4 aFall; // topple angle, hinge axis xz, crack amount
 
 uniform mat4 uViewProj;
 uniform vec3 uCamPos;
@@ -1274,6 +1298,13 @@ out vec3 vLocal;
 out vec3 vFogColor;
 out float vFog;
 out float vDent;
+out float vCrack;
+
+vec3 rotateAroundAxis(vec3 p, vec3 axis, float angle) {
+  float ca = cos(angle);
+  float sa = sin(angle);
+  return p * ca + cross(axis, p) * sa + axis * dot(axis, p) * (1.0 - ca);
+}
 
 void applyDent(vec4 dent, vec3 p, float axisRadius, inout float inward, inout float pit) {
   float r = dent.w;
@@ -1316,23 +1347,39 @@ void main() {
   }
   vec3 local = localShape * scale;
   vec3 rotated = vec3(local.x * c - local.z * s, local.y, local.x * s + local.z * c);
+
+  // Once the trunk cracks through, the whole spruce pivots about its ground
+  // base on a horizontal hinge axis so it topples away from the walker.
+  float fallAngle = aFall.x;
+  vec3 fallAxis = vec3(aFall.y, 0.0, aFall.z);
+  float axisLen = length(fallAxis.xz);
+  fallAxis = axisLen > 1e-4 ? fallAxis / axisLen : vec3(1.0, 0.0, 0.0);
+  float fallFactor = 0.0;
+  vec3 worldNormal = vec3(aNormal.x * c - aNormal.z * s, aNormal.y, aNormal.x * s + aNormal.z * c);
+  if (abs(fallAngle) > 0.0001) {
+    rotated = rotateAroundAxis(rotated, fallAxis, fallAngle);
+    worldNormal = rotateAroundAxis(worldNormal, fallAxis, fallAngle);
+    fallFactor = smoothstep(0.0, 0.35, abs(fallAngle));
+  }
   vec3 world = aInstancePos + rotated;
 
   // Gentle sway of the crown; outer boughs move a touch more than the trunk.
+  // Wind dies away as the tree starts to topple.
   float phase = aInstancePos.x * 0.37 + aInstancePos.z * 0.29;
   float gust = sin(uTime * 0.62 + phase) * 0.65 + sin(uTime * 1.15 + phase * 1.7) * 0.35;
   float radial = length(aPos.xz);
   float windWeight = pow(max(aPos.y, 0.0), 2.0) * 0.85 + radial * 0.40;
-  float swayAmt = windWeight * scale * 0.028 * uWind;
+  float swayAmt = windWeight * scale * 0.028 * uWind * (1.0 - fallFactor);
   world.xz += uWindDir * (gust * swayAmt);
   world.xz += vec2(-uWindDir.y, uWindDir.x) * (sin(uTime * 0.9 + phase * 1.3) * 0.35 * swayAmt);
 
   gl_Position = uViewProj * vec4(world, 1.0);
 
-  vNormal = vec3(aNormal.x * c - aNormal.z * s, aNormal.y, aNormal.x * s + aNormal.z * c);
+  vNormal = worldNormal;
   vWorld = world;
   vLocal = aPos;
   vDent = aColor.a < 0.5 ? dentPit : 0.0;
+  vCrack = aColor.a < 0.5 ? clamp(aFall.w, 0.0, 1.0) : 0.0;
   vColor = aColor.rgb;
   vKind = aColor.a;
   vUv = aPart.xy;
@@ -1375,6 +1422,7 @@ in vec3 vLocal;
 in vec3 vFogColor;
 in float vFog;
 in float vDent;
+in float vCrack;
 
 uniform vec3 uCamPos;
 uniform vec3 uLightDir;
@@ -1482,6 +1530,36 @@ void main() {
       vec3 holeDark = vec3(0.050, 0.036, 0.025);
       barkCol = mix(barkCol, freshWood, smoothstep(0.03, 0.30, wound) * 0.92);
       barkCol = mix(barkCol, holeDark, smoothstep(0.36, 0.88, wound) * 0.95);
+    }
+
+    // Felling fracture: a jagged dark split wraps around the lower trunk with
+    // splintered pale wood peeling at its edges, plus vertical tears rising
+    // from the break. It appears the instant tree health reaches zero.
+    float crackAmt = clamp(vCrack, 0.0, 1.0);
+    if (crackAmt > 0.001) {
+      float ang = atan(vLocal.z, vLocal.x);
+      float wobble = 0.018 * sin(ang * 5.0 + 0.8)
+        + 0.009 * sin(ang * 11.0 - 0.4)
+        + 0.005 * sin(ang * 19.0 + 2.1);
+      float crackY = 0.095 + wobble;
+      float jag = 0.5 + 0.5 * sin(ang * 13.0 + vLocal.y * 310.0 + sin(ang * 5.0) * 2.4);
+      float lineDist = abs(vLocal.y - crackY) + (jag - 0.5) * 0.010;
+      float coreW = mix(0.0040, 0.0095, crackAmt);
+      float core = 1.0 - smoothstep(coreW * 0.4, coreW, lineDist);
+      float rim = 1.0 - smoothstep(coreW, coreW * 2.4, lineDist);
+
+      float splitWave = 0.44 * sin(ang * 3.0 + 1.3) + 0.16 * sin(ang * 7.0 - 0.6);
+      float splitDist = abs(splitWave);
+      float above = vLocal.y - crackY;
+      float splitReach = 1.0 - smoothstep(0.07, 0.20, above);
+      float split = (1.0 - smoothstep(0.004, 0.024, splitDist))
+        * smoothstep(-0.008, 0.012, above) * splitReach;
+      float splitRim = (1.0 - smoothstep(0.020, 0.050, splitDist))
+        * smoothstep(-0.012, 0.016, above) * splitReach;
+
+      vec3 crackWood = vec3(0.84, 0.69, 0.45) * mix(0.76, 1.20, jag);
+      barkCol = mix(barkCol, crackWood, max(rim, splitRim) * 0.88 * crackAmt);
+      barkCol = mix(barkCol, vec3(0.018, 0.013, 0.010), max(core, split) * 0.97 * crackAmt);
     }
 
     float ndl = max(dot(n, uLightDir), 0.0);
@@ -2023,11 +2101,22 @@ let treeInstancesDirty = true;
 
 // Per-tree damage persists across forest-cell rebuilds until the walk resets.
 const treeDamage = new Map();
+// Only trees currently cracking/toppling need per-frame animation work, so long
+// walks do not scan every tree ever visited.
+const fallingTrees = new Set();
 
 function getTreeDamage(tree) {
   let damage = treeDamage.get(tree.id);
   if (!damage) {
-    damage = { health: tree.maxHealth, maxHealth: tree.maxHealth, dents: [] };
+    damage = {
+      health: tree.maxHealth,
+      maxHealth: tree.maxHealth,
+      dents: [],
+      sapling: !!tree.sapling,
+      height: tree.height,
+      fall: null,
+      removed: false,
+    };
     treeDamage.set(tree.id, damage);
   }
   return damage;
@@ -2035,6 +2124,7 @@ function getTreeDamage(tree) {
 
 function resetTreeDamage() {
   treeDamage.clear();
+  fallingTrees.clear();
   activeTrees = [];
   activeTreeCellX = NaN;
   activeTreeCellZ = NaN;
@@ -2089,9 +2179,6 @@ function treeForCell(cx, cz) {
   if (!sapling && treeCellHash(cx, cz, 6) > 0.9) {
     height = 13.0 + treeCellHash(cx, cz, 7) * 2.0;
   }
-  const maxHealth = sapling
-    ? 3
-    : Math.min(MAX_TREE_DENTS, Math.max(4, Math.round(4 + (height - 7.2) * 0.8)));
   return {
     id: `${cx}:${cz}`,
     x,
@@ -2103,7 +2190,7 @@ function treeForCell(cx, cz) {
     rotation: treeCellHash(cx, cz, 9) * Math.PI * 2,
     tint: treeCellHash(cx, cz, 10) * 2 - 1,
     radius: height * 0.032 + (sapling ? 0.16 : 0.24),
-    maxHealth,
+    maxHealth: TREE_MAX_HEALTH,
   };
 }
 
@@ -2124,7 +2211,7 @@ function ensureActiveTrees(camX, camZ) {
       if (!tree) continue;
       if (Math.hypot(tree.x - camX, tree.z - camZ) > maxDist) continue;
       const damage = getTreeDamage(tree);
-      if (damage.health <= 0) continue;
+      if (damage.removed) continue;
       tree.damage = damage;
       trees.push(tree);
     }
@@ -2137,6 +2224,8 @@ function resolveTreeCollisions() {
   const PLAYER_RADIUS = 0.34;
   for (let i = 0; i < activeTrees.length; i++) {
     const tree = activeTrees[i];
+    // A felled or falling trunk no longer blocks the walker.
+    if (tree.damage && (tree.damage.health <= 0 || tree.damage.fall)) continue;
     const dx = player.x - tree.x;
     const dz = player.z - tree.z;
     const minDist = tree.radius + PLAYER_RADIUS;
@@ -2248,8 +2337,7 @@ function resolveStrikeImpact() {
   else damage.dents[damage.dents.length - 1] = dent;
 
   const bareHand = strike.toolId === null;
-  const hitPower = bareHand ? 1 : (strike.toolId === 'stone' ? 2 : 1);
-  damage.health = Math.max(0, damage.health - hitPower);
+  damage.health = Math.max(0, damage.health - PUNCH_DAMAGE);
   treeInstancesDirty = true;
 
   if (bareHand) {
@@ -2266,14 +2354,88 @@ function resolveStrikeImpact() {
     }
   }
 
-  if (damage.health <= 0) {
-    const index = activeTrees.indexOf(tree);
-    if (index !== -1) activeTrees.splice(index, 1);
-    treeInstancesDirty = true;
-    showPickupToast('The trunk cracks and the tree breaks apart!');
+  if (damage.health <= 0 && !damage.fall) {
+    startTreeFall(tree, damage);
   }
   updateHud();
   return false;
+}
+
+// Trees topple directly away from the walker, pivoting about the ground-level
+// base on a horizontal hinge axis. The crack holds on screen for a beat before
+// the trunk starts to lean, accelerates like a felled tree, yields logs on
+// impact, and leaves the fallen trunk lying for a short while before removal.
+function startTreeFall(tree, damage) {
+  let dirX = tree.x - player.x;
+  let dirZ = tree.z - player.z;
+  const len = Math.hypot(dirX, dirZ);
+  if (len < 0.35) {
+    dirX = Math.sin(player.yaw);
+    dirZ = -Math.cos(player.yaw);
+  } else {
+    dirX /= len;
+    dirZ /= len;
+  }
+  damage.fall = {
+    time: 0,
+    angle: 0,
+    axisX: dirZ,
+    axisZ: -dirX,
+    crack: 1,
+    logsAwarded: false,
+    removed: false,
+  };
+  fallingTrees.add(tree.id);
+  treeInstancesDirty = true;
+  showPickupToast('Crack! The trunk splits — timber!');
+}
+
+function woodLogYield(damage) {
+  if (damage.sapling) return 1;
+  return Math.max(2, Math.min(5, Math.round(damage.height / 3)));
+}
+
+function awardTreeLogs(damage) {
+  const count = woodLogYield(damage);
+  const added = addItemsToInventory('logs', count);
+  if (added > 0) {
+    const total = countItemInPack('logs');
+    showPickupToast(`Timber! +${added} Wood Logs added to pack · ×${total}`);
+  } else {
+    showPickupToast('Timber! Pack is full — no room for logs');
+  }
+  if (state === 'inventory') renderInventory();
+}
+
+function updateFallingTrees(dt) {
+  if (fallingTrees.size === 0) return;
+  let changed = false;
+  for (const id of fallingTrees) {
+    const damage = treeDamage.get(id);
+    const fall = damage ? damage.fall : null;
+    if (!fall || fall.removed) {
+      fallingTrees.delete(id);
+      continue;
+    }
+    fall.time += dt;
+    const u = clamp((fall.time - TREE_FALL_CRACK_HOLD) / TREE_FALL_DURATION, 0, 1);
+    // Slow start, then accelerating as gravity takes over.
+    fall.angle = (Math.PI / 2) * Math.pow(u, 2.2);
+    if (u >= 1 && !fall.logsAwarded) {
+      fall.logsAwarded = true;
+      awardTreeLogs(damage);
+    }
+    if (fall.logsAwarded
+      && fall.time >= TREE_FALL_CRACK_HOLD + TREE_FALL_DURATION + TREE_FALL_LINGER) {
+      fall.removed = true;
+      damage.removed = true;
+      fallingTrees.delete(id);
+      const index = activeTrees.findIndex((tree) => tree.id === id);
+      if (index !== -1) activeTrees.splice(index, 1);
+    }
+    changed = true;
+  }
+  if (changed) treeInstancesDirty = true;
 }
 
 /* --------------------------------------------------------------------------
@@ -3167,9 +3329,10 @@ function createTreeMesh(gl) {
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, geometry.indices, gl.STATIC_DRAW);
 
-  // Instance stream: position (vec3) + height, width, rotation, tint (vec4)
-  // followed by up to eight punched dents (local centre xyz + radius w).
-  const instanceStride = 7 + MAX_TREE_DENTS * 4 + 1;
+  // Instance stream: position (vec3) + height, width, rotation, tint (vec4),
+  // up to eight punched dents (local centre xyz + radius w), a dent count and
+  // the felling state (topple angle, hinge axis xz, crack amount).
+  const instanceStride = 7 + MAX_TREE_DENTS * 4 + 1 + 4;
   const instanceBuffer = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, instanceBuffer);
   gl.bufferData(gl.ARRAY_BUFFER, instanceStride * 4, gl.DYNAMIC_DRAW);
@@ -3185,9 +3348,13 @@ function createTreeMesh(gl) {
     gl.vertexAttribPointer(location, 4, gl.FLOAT, false, instanceStride * 4, (7 + d * 4) * 4);
     gl.vertexAttribDivisor(location, 1);
   }
+  const dentCountOffset = 7 + MAX_TREE_DENTS * 4;
   gl.enableVertexAttribArray(14);
-  gl.vertexAttribPointer(14, 1, gl.FLOAT, false, instanceStride * 4, (7 + MAX_TREE_DENTS * 4) * 4);
+  gl.vertexAttribPointer(14, 1, gl.FLOAT, false, instanceStride * 4, dentCountOffset * 4);
   gl.vertexAttribDivisor(14, 1);
+  gl.enableVertexAttribArray(15);
+  gl.vertexAttribPointer(15, 4, gl.FLOAT, false, instanceStride * 4, (dentCountOffset + 1) * 4);
+  gl.vertexAttribDivisor(15, 1);
   gl.bindVertexArray(null);
 
   return { vao, indexCount: geometry.indices.length, instanceBuffer, instanceCount: 0 };
@@ -3196,7 +3363,7 @@ function createTreeMesh(gl) {
 function uploadTreeInstances(current) {
   const { gl, treeMesh } = current;
   const count = activeTrees.length;
-  const stride = 7 + MAX_TREE_DENTS * 4 + 1;
+  const stride = 7 + MAX_TREE_DENTS * 4 + 1 + 4;
   const data = new Float32Array(Math.max(1, count) * stride);
   for (let i = 0; i < count; i++) {
     const tree = activeTrees[i];
@@ -3224,7 +3391,13 @@ function uploadTreeInstances(current) {
         data[base + 3] = 0;
       }
     }
-    data[o + 7 + MAX_TREE_DENTS * 4] = dents ? Math.min(dents.length, MAX_TREE_DENTS) : 0;
+    const dentCountOffset = o + 7 + MAX_TREE_DENTS * 4;
+    data[dentCountOffset] = dents ? Math.min(dents.length, MAX_TREE_DENTS) : 0;
+    const fall = tree.damage ? tree.damage.fall : null;
+    data[dentCountOffset + 1] = fall ? fall.angle : 0;
+    data[dentCountOffset + 2] = fall ? fall.axisX : 1;
+    data[dentCountOffset + 3] = fall ? fall.axisZ : 0;
+    data[dentCountOffset + 4] = fall ? fall.crack : 0;
   }
   gl.bindBuffer(gl.ARRAY_BUFFER, treeMesh.instanceBuffer);
   gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
@@ -3709,6 +3882,31 @@ function pushHeldItem(out, rig, itemId, grip, fore, time, swing = null) {
     for (const wrapY of [-0.005, 0.03]) {
       pushItemBox(out, rig, origin, base, 0, wrapY, 0, 0.086, 0.014, 0.07, C.rope);
     }
+    return;
+  }
+
+  if (itemId === 'logs') {
+    // A rope-tied bundle of three short spruce logs cradled across the palm.
+    const frame = rigAxes(
+      -0.24 + sway * 0.35 + wind * 0.58 - ext * 0.92,
+      0.17 + sway * 0.2 + wind * 0.05 - ext * 0.15,
+      0.52 + sway + wind * 0.18 - ext * 0.3,
+    );
+    const cutWood = [0.80, 0.66, 0.43];
+    const bundle = [
+      { x: 0.0, y: 0.02, z: -0.055, len: 0.36, dia: 0.102, col: C.wood },
+      { x: 0.012, y: 0.02, z: 0.052, len: 0.33, dia: 0.096, col: C.woodLight },
+      { x: -0.006, y: 0.112, z: -0.002, len: 0.30, dia: 0.094, col: C.wood },
+    ];
+    for (const log of bundle) {
+      pushItemBox(out, rig, origin, frame, log.x, log.y, log.z, log.len, log.dia, log.dia, log.col);
+      const capX = log.len * 0.5 + 0.006;
+      pushItemBox(out, rig, origin, frame, log.x - capX, log.y, log.z, 0.022, log.dia * 0.76, log.dia * 0.76, cutWood);
+      pushItemBox(out, rig, origin, frame, log.x + capX, log.y, log.z, 0.022, log.dia * 0.76, log.dia * 0.76, cutWood);
+      pushItemBox(out, rig, origin, frame, log.x - log.len * 0.24, log.y + log.dia * 0.42, log.z, log.len * 0.3, 0.012, log.dia * 0.62, C.woodDark);
+    }
+    pushItemBox(out, rig, origin, frame, -0.018, 0.066, 0.0, 0.038, 0.206, 0.225, C.rope);
+    pushItemBox(out, rig, origin, frame, -0.018, 0.066, 0.0, 0.044, 0.012, 0.232, C.ropeDark);
     return;
   }
 
@@ -4688,6 +4886,12 @@ function releasePointerLock() {
 function enterPlayingUI() {
   setHudVisible(true);
   syncTouchControls();
+  // Refresh the pickup prompt immediately instead of waiting for the next
+  // simulation frame (the first frame can be slow on software renderers).
+  if (state === 'playing') {
+    ensureActivePickups(player.x, player.z);
+    syncInteractTarget();
+  }
   blurActiveElement();
   if (!isTouchMode) requestPointerLock();
 }
@@ -5156,6 +5360,9 @@ qualitySelect.addEventListener('change', () => {
    -------------------------------------------------------------------------- */
 
 function update(dt) {
+  // ---- Felled trees cracking, toppling and yielding logs ----
+  updateFallingTrees(dt);
+
   // ---- Strike timer (punch / held tool swing) ----
   if (strike.active) {
     strike.time += dt;
