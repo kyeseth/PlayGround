@@ -4,14 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
   <meta name="theme-color" content="#071612">
-  <meta name="description" content="Flat. is a barebone first-person walk across an endless, gently rolling meadow of grass, wildflowers, ferns, ponds and spruce groves under a slow day and night sky.">
+  <meta name="description" content="Flat. is a barebone first-person walk across a natural 35 × 35 km island of grass, wildflowers, ferns, ponds and spruce groves, charted by a live mini map under a slow day and night sky.">
   <title>Flat. — A first-person walk</title>
   <link rel="stylesheet" href="styles.css">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23071612'/%3E%3Cpath d='M10 42h44' stroke='%23ffcf5c' stroke-width='3'/%3E%3Ccircle cx='42' cy='20' r='7' fill='%23ffcf5c'/%3E%3Cpath d='M12 50h40' stroke='%23f3efe3' stroke-opacity='.45' stroke-width='2' stroke-dasharray='4 5'/%3E%3C/svg%3E">
 </head>
 <body>
   <main id="game" class="game" aria-label="Flat. — a first-person walk">
-    <canvas id="world" class="world" aria-label="An endless, gently rolling meadow scattered with grass, wildflowers, ferns, ponds, reeds and spruce trees under a clear sky"></canvas>
+    <canvas id="world" class="world" aria-label="A gently rolling island meadow scattered with grass, wildflowers, ferns, ponds, reeds and spruce trees, ringed by a natural coastline under a clear sky"></canvas>
     <div class="vignette" aria-hidden="true"></div>
 
     <!-- In-game HUD -->
@@ -28,6 +28,22 @@
           </div>
           <i class="compass__needle"></i>
         </div>
+
+        <aside class="minimap" id="minimap" aria-label="Mini map of the 35 by 35 kilometre island">
+          <div class="minimap__head">
+            <span class="minimap__title">Island chart</span>
+            <span class="minimap__scale">35 × 35 km</span>
+          </div>
+          <div class="minimap__frame">
+            <canvas id="minimap-canvas" class="minimap__canvas" width="448" height="448" aria-hidden="true"></canvas>
+            <span class="minimap__north" aria-hidden="true">N</span>
+            <span class="minimap__sheen" aria-hidden="true"></span>
+          </div>
+          <div class="minimap__foot">
+            <span class="minimap__coords" id="minimap-coords">E 0.0 · N 0.0</span>
+            <span class="minimap__region" id="minimap-region">Meadow</span>
+          </div>
+        </aside>
 
         <div class="hud__actions">
           <button id="inventory-btn" class="hud-btn" type="button" aria-label="Open inventory">
@@ -208,7 +224,7 @@
           <li><span class="legend__num">05</span><span class="legend__label">Tap Interact to gather sticks, stones and supplies</span></li>
         </ul>
       </div>
-      <p class="screen__foot" aria-hidden="true">No walls <i></i> No goals <i></i> No edge</p>
+      <p class="screen__foot" aria-hidden="true">35 × 35 km <i></i> No walls <i></i> Natural shore</p>
     </section>
 
     <!-- Pause screen -->
