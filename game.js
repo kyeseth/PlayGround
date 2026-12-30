@@ -45,6 +45,7 @@ const fovValue = byId('setting-fov-value');
 const fpsSelect = byId('setting-fps');
 const qualitySelect = byId('setting-quality');
 const qualityNote = byId('setting-quality-note');
+const soundSelect = byId('setting-sound');
 const settingsBackBtn = byId('settings-back-btn');
 const settingsResetBtn = byId('settings-reset-btn');
 const touchControls = byId('touch-controls');
@@ -78,7 +79,7 @@ const ITEM_DEFS = {
     id: 'axe',
     name: 'Axe',
     maxStack: 1,
-    detail: 'Chipped stone lashed to a sturdy ash handle.',
+    detail: 'A forged steel bit lashed to a curved ash handle.',
     icon: `<svg class="item-icon" viewBox="0 0 24 24" aria-hidden="true">
       <path d="M5 20.4 15.8 5.8"/>
       <path d="M12.6 5.5c2.5-1.3 5.2-1 7.4.8-.9 1-1.4 2.1-1.5 3.5-.1.8-.2 1.6-.5 2.3-1.7-.2-3.3-.8-4.7-1.7-1.4-.9-2.2-2-2.4-3.2.2-.8.7-1.4 1.7-1.7Z"/>
@@ -90,7 +91,7 @@ const ITEM_DEFS = {
     id: 'pickaxe',
     name: 'Pickaxe',
     maxStack: 1,
-    detail: 'A twin-pointed stone pick for cracking open the ground.',
+    detail: 'A twin-pointed steel pick for cracking open the ground.',
     icon: `<svg class="item-icon" viewBox="0 0 24 24" aria-hidden="true">
       <path d="M5 20.4 13.9 6.4"/>
       <path d="M3.3 10.2C7.4 5.9 12.6 4.3 17.8 5.5c1 .3 1.9.6 2.8 1.1-1.8.3-3.2.9-4.4 1.8-1.5-.7-3.2-1.1-4.9-1.2-2.9-.2-5.6.8-8 3Z"/>
@@ -101,7 +102,7 @@ const ITEM_DEFS = {
     id: 'knife',
     name: 'Knife',
     maxStack: 1,
-    detail: 'A small flint blade wrapped in leather cord.',
+    detail: 'A drop-point steel blade wrapped in leather cord.',
     icon: `<svg class="item-icon" viewBox="0 0 24 24" aria-hidden="true">
       <path d="M4.6 19.5 9 15.1"/>
       <path d="M9.5 13.3C11.6 8.9 14.8 5.4 19.8 3.2c.5 2.6-.2 5.1-1.7 7.3-1.7 2.5-4 4.3-6.8 5.4l-1.8-2.6Z"/>
@@ -220,6 +221,7 @@ function useBandage() {
   if (!stack || stack.id !== 'bandages') return false;
   if (player.health >= MAX_HEALTH) {
     showPickupToast('Health is already full');
+    playDeny();
     return false;
   }
   const before = player.health;
@@ -239,6 +241,7 @@ function useBandage() {
   showPickupToast(remaining > 0
     ? `Bandage applied · +${healed} health · ×${remaining} left`
     : `Bandage applied · +${healed} health · none left`);
+  playBandage();
   return true;
 }
 
@@ -267,6 +270,7 @@ function triggerStrike() {
     strike.lastHand = strike.hand;
   }
   playStrikePulse();
+  playSwing(item ? item.id : 'hand');
 }
 
 function cancelStrike() {
@@ -966,7 +970,7 @@ const SETTINGS_KEY = 'flat.settings.v1';
 const WORLD_KEY = 'flat.world.v1';
 const FOV_MIN = 60;
 const FOV_MAX = 100;
-const DEFAULT_SETTINGS = { fov: 72, frameRate: 0, quality: 'auto' };
+const DEFAULT_SETTINGS = { fov: 72, frameRate: 0, quality: 'auto', sound: true };
 const QUALITY_PRESETS = {
   auto: {
     pixelRatioCap: 2,
@@ -1028,6 +1032,7 @@ function loadStoredState() {
         if (typeof parsed.quality === 'string' && Object.prototype.hasOwnProperty.call(QUALITY_PRESETS, parsed.quality)) {
           settings.quality = parsed.quality;
         }
+        if (typeof parsed.sound === 'boolean') settings.sound = parsed.sound;
       }
     }
   } catch (error) {
@@ -3178,6 +3183,7 @@ function resolveStrikeImpact() {
   const bareHand = strike.toolId === null;
   damage.health = Math.max(0, damage.health - PUNCH_DAMAGE);
   treeInstancesDirty = true;
+  playWoodHit();
 
   if (bareHand) {
     player.health = Math.max(0, player.health - PUNCH_RECOIL_DAMAGE);
@@ -3187,7 +3193,7 @@ function resolveStrikeImpact() {
       healthVital.classList.add('is-hurt');
     }
     if (player.health <= 0) {
-      resetWalk();
+      respawnAtClearing();
       showPickupToast('Ouch — your hands gave out. Back at the clearing.');
       return true;
     }
@@ -3226,6 +3232,7 @@ function startTreeFall(tree, damage) {
   };
   fallingTrees.add(tree.id);
   treeInstancesDirty = true;
+  playTreeCrack();
   showPickupToast('Crack! The trunk splits — timber!');
 }
 
@@ -3262,6 +3269,7 @@ function updateFallingTrees(dt) {
     fall.angle = (Math.PI / 2) * Math.pow(u, 2.2);
     if (u >= 1 && !fall.logsAwarded) {
       fall.logsAwarded = true;
+      playTreeFallImpact();
       awardTreeLogs(damage);
     }
     if (fall.logsAwarded
@@ -3474,9 +3482,11 @@ function tryInteract() {
   const def = PICKUP_DEFS[target.kind];
   if (!addItemToInventory(def.itemId)) {
     showPickupToast('Pack is full');
+    playDeny();
     return false;
   }
 
+  playPickup();
   collectedPickups.add(target.id);
   const index = activePickups.indexOf(target);
   if (index !== -1) activePickups.splice(index, 1);
@@ -6782,6 +6792,7 @@ function updateSettingsUI() {
   fpsSelect.value = String(settings.frameRate);
   qualitySelect.value = settings.quality;
   qualityNote.textContent = currentPreset.note;
+  soundSelect.value = settings.sound ? 'on' : 'off';
 }
 
 function openSettings(origin) {
@@ -6811,6 +6822,8 @@ function closeSettings() {
 function resetSettings() {
   settings = { ...DEFAULT_SETTINGS };
   applySettings();
+  if (settings.sound) unlockAudio();
+  syncAudio();
   persistSettings();
 }
 
@@ -6965,6 +6978,7 @@ function resetWalk() {
   player.staminaDelay = 0;
   player.exhausted = false;
   waterRipple.strength = 0;
+  audioStepDistance = 0;
 
   walked = 0;
   playTime = 0;
@@ -6979,6 +6993,43 @@ function resetWalk() {
   lastStaminaState = '';
   lastUserHeading = NaN;
   updateHud(true);
+}
+
+// Waking at the clearing after a rough knock keeps the pack, the felled trees
+// and everything gathered out in the world; only the walker starts over.
+function respawnAtClearing() {
+  cancelStrike();
+  player.x = 0;
+  player.z = 0;
+  player.yaw = 0;
+  player.pitch = START_PITCH;
+  player.vx = 0;
+  player.vz = 0;
+  player.vy = 0;
+  player.jumpY = 0;
+  player.grounded = true;
+  player.bobPhase = 0;
+  player.bobAmount = 0;
+  player.strideAmount = 0;
+  player.airAmount = 0;
+  player.fov = settings.fov;
+  player.health = MAX_HEALTH;
+  player.stamina = MAX_STAMINA;
+  player.staminaDelay = 0;
+  player.exhausted = false;
+  waterRipple.strength = 0;
+  jumpBuffer = 0;
+  audioStepDistance = 0;
+  lastShownHealth = -1;
+  lastShownHealthPct = -1;
+  lastShownStamina = -1;
+  lastShownStaminaPct = -1;
+  lastStaminaState = '';
+  lastUserHeading = NaN;
+  ensureActivePickups(player.x, player.z);
+  syncInteractTarget();
+  updateHud(true);
+  playRespawn();
 }
 
 function requestPointerLock() {
@@ -7004,6 +7055,7 @@ function releasePointerLock() {
 }
 
 function enterPlayingUI() {
+  unlockAudio();
   setHudVisible(true);
   syncTouchControls();
   // Refresh the pickup prompt immediately instead of waiting for the next
@@ -7399,6 +7451,7 @@ window.addEventListener('blur', () => {
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && state === 'playing') pauseGame();
+  syncAudio();
 });
 
 playBtn.addEventListener('click', startGame);
@@ -7474,6 +7527,338 @@ qualitySelect.addEventListener('change', () => {
   applySettings();
   persistSettings();
 });
+
+soundSelect.addEventListener('change', () => {
+  settings.sound = soundSelect.value === 'on';
+  if (settings.sound) unlockAudio();
+  syncAudio();
+  persistSettings();
+});
+
+/* --------------------------------------------------------------------------
+   Procedural sound — everything is synthesised with Web Audio: a slow wind
+   bed, occasional birdsong by day and owl hoots after dusk, footsteps on
+   earth or in water, pickups, tool swings, chopping, timber crashes and
+   bandage rustles. No audio files are loaded and failures stay silent.
+   -------------------------------------------------------------------------- */
+
+let audio = null;
+let audioStepDistance = 0;
+
+function createAudioSystem() {
+  if (audio) return audio;
+  const AudioCtor = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtor) return null;
+  let ctx;
+  try {
+    ctx = new AudioCtor();
+  } catch (error) {
+    return null;
+  }
+  try {
+    const master = ctx.createGain();
+    master.gain.value = 0;
+    master.connect(ctx.destination);
+
+    const sfxBus = ctx.createGain();
+    sfxBus.gain.value = 0.9;
+    sfxBus.connect(master);
+
+    // Three seconds of looping pink-ish noise covers wind, water, footfalls
+    // and one-shot bursts at any random playback offset.
+    const noise = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 3), ctx.sampleRate);
+    const data = noise.getChannelData(0);
+    let b0 = 0, b1 = 0, b2 = 0;
+    for (let i = 0; i < data.length; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.99765 * b0 + white * 0.0990460;
+      b1 = 0.96300 * b1 + white * 0.2965164;
+      b2 = 0.57000 * b2 + white * 1.0526913;
+      data[i] = (b0 + b1 + b2 + white * 0.1848) * 0.22;
+    }
+
+    // Slow wind bed with drifting filter and gust bands.
+    const wind = ctx.createBufferSource();
+    wind.buffer = noise;
+    wind.loop = true;
+    const windFilter = ctx.createBiquadFilter();
+    windFilter.type = 'bandpass';
+    windFilter.frequency.value = 380;
+    windFilter.Q.value = 0.65;
+    const windGain = ctx.createGain();
+    windGain.gain.value = 0.11;
+    wind.connect(windFilter);
+    windFilter.connect(windGain);
+    windGain.connect(master);
+    wind.start(0);
+    const windLfo = ctx.createOscillator();
+    windLfo.frequency.value = 0.061;
+    const windLfoGain = ctx.createGain();
+    windLfoGain.gain.value = 140;
+    windLfo.connect(windLfoGain);
+    windLfoGain.connect(windFilter.frequency);
+    windLfo.start();
+    const gustLfo = ctx.createOscillator();
+    gustLfo.frequency.value = 0.043;
+    const gustGain = ctx.createGain();
+    gustGain.gain.value = 0.048;
+    gustLfo.connect(gustGain);
+    gustGain.connect(windGain.gain);
+    gustLfo.start();
+
+    // Water lapping fades in while wading and out on dry ground.
+    const water = ctx.createBufferSource();
+    water.buffer = noise;
+    water.loop = true;
+    const waterFilter = ctx.createBiquadFilter();
+    waterFilter.type = 'bandpass';
+    waterFilter.frequency.value = 1050;
+    waterFilter.Q.value = 0.5;
+    const waterGain = ctx.createGain();
+    waterGain.gain.value = 0;
+    water.connect(waterFilter);
+    waterFilter.connect(waterGain);
+    waterGain.connect(master);
+    water.start(0);
+
+    audio = {
+      ctx,
+      master,
+      sfxBus,
+      waterGain,
+      noise,
+      masterTarget: 0,
+      waterTarget: 0,
+      birdTimer: 2.2 + Math.random() * 3.2,
+    };
+    return audio;
+  } catch (error) {
+    try { ctx.close(); } catch (closeError) { /* ignore */ }
+    return null;
+  }
+}
+
+// Call from a user gesture (Play, Resume, a pointer press) so the browser
+// lets the audio context start.
+function unlockAudio() {
+  if (!settings.sound) return;
+  const system = createAudioSystem();
+  if (!system) return;
+  if (system.ctx.state === 'suspended') {
+    const resumed = system.ctx.resume();
+    if (resumed && typeof resumed.catch === 'function') resumed.catch(() => {});
+  }
+  syncAudio();
+}
+
+function syncAudio() {
+  if (!audio) return;
+  const { ctx, master, waterGain } = audio;
+  const now = ctx.currentTime;
+  let masterTarget = 0;
+  if (settings.sound && !document.hidden) {
+    masterTarget = state === 'playing' ? 0.62 : 0.2;
+  }
+  if (Math.abs(masterTarget - audio.masterTarget) > 0.001) {
+    audio.masterTarget = masterTarget;
+    master.gain.setTargetAtTime(masterTarget, now, masterTarget === 0 ? 0.05 : 0.18);
+  }
+  let waterTarget = 0;
+  if (settings.sound && state === 'playing' && !document.hidden) {
+    const depth = Math.max(0, waterDepthAt(player.x, player.z));
+    if (depth > 0.02) waterTarget = clamp(0.03 + depth * 0.055, 0.03, 0.1);
+  }
+  if (Math.abs(waterTarget - audio.waterTarget) > 0.002) {
+    audio.waterTarget = waterTarget;
+    waterGain.gain.setTargetAtTime(waterTarget, now, 0.25);
+  }
+}
+
+function updateAudio(dt) {
+  if (!audio) return;
+  syncAudio();
+  if (state !== 'playing' || !settings.sound || document.hidden) return;
+  if (audio.ctx.state !== 'running') return;
+  audio.birdTimer -= dt;
+  if (audio.birdTimer > 0) return;
+  const hours = currentCycle.hours;
+  if (hours >= 5.2 && hours < 20.4) {
+    playChirp();
+    audio.birdTimer = 2.8 + Math.random() * 6.5;
+  } else {
+    if (Math.random() < 0.6) playHoot();
+    audio.birdTimer = 8 + Math.random() * 13;
+  }
+}
+
+function audioNoiseBurst({
+  duration = 0.15, type = 'bandpass', f0 = 800, f1 = 300,
+  peak = 0.08, q = 1, attack = 0.01, delay = 0, rate = 1,
+}) {
+  if (!audio || !settings.sound) return;
+  const ctx = audio.ctx;
+  const start = ctx.currentTime + delay;
+  const src = ctx.createBufferSource();
+  src.buffer = audio.noise;
+  src.loop = true;
+  src.playbackRate.value = rate;
+  const filter = ctx.createBiquadFilter();
+  filter.type = type;
+  filter.Q.value = q;
+  filter.frequency.setValueAtTime(Math.max(20, f0), start);
+  filter.frequency.exponentialRampToValueAtTime(Math.max(20, f1), start + duration);
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.0001, start);
+  gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), start + Math.min(attack, duration * 0.4));
+  gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+  src.connect(filter);
+  filter.connect(gain);
+  gain.connect(audio.sfxBus);
+  src.start(start, Math.random() * 2);
+  src.stop(start + duration + 0.04);
+}
+
+function audioTone({
+  f0, f1 = f0, duration = 0.15, type = 'sine',
+  peak = 0.06, attack = 0.008, delay = 0, pan = 0,
+}) {
+  if (!audio || !settings.sound) return;
+  const ctx = audio.ctx;
+  const start = ctx.currentTime + delay;
+  const osc = ctx.createOscillator();
+  osc.type = type;
+  osc.frequency.setValueAtTime(Math.max(20, f0), start);
+  if (f1 !== f0) osc.frequency.exponentialRampToValueAtTime(Math.max(20, f1), start + duration);
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.0001, start);
+  gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), start + Math.min(attack, duration * 0.5));
+  gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+  osc.connect(gain);
+  if (pan && typeof ctx.createStereoPanner === 'function') {
+    const panner = ctx.createStereoPanner();
+    panner.pan.value = clamp(pan, -1, 1);
+    gain.connect(panner);
+    panner.connect(audio.sfxBus);
+  } else {
+    gain.connect(audio.sfxBus);
+  }
+  osc.start(start);
+  osc.stop(start + duration + 0.05);
+}
+
+function playChirp() {
+  if (!audio || !settings.sound) return;
+  const notes = 2 + Math.floor(Math.random() * 3);
+  const base = 2100 + Math.random() * 1500;
+  const pan = Math.random() * 1.6 - 0.8;
+  let delay = 0;
+  for (let i = 0; i < notes; i++) {
+    const f0 = base * (0.9 + Math.random() * 0.2);
+    audioTone({
+      f0, f1: f0 * (1.15 + Math.random() * 0.25), duration: 0.09 + Math.random() * 0.04,
+      type: 'sine', peak: 0.032 + Math.random() * 0.014, attack: 0.02, delay, pan,
+    });
+    audioTone({
+      f0: f0 * 1.01, f1: f0 * 0.92, duration: 0.07, type: 'sine',
+      peak: 0.013, attack: 0.02, delay: delay + 0.045, pan,
+    });
+    delay += 0.11 + Math.random() * 0.09;
+  }
+}
+
+function playHoot() {
+  if (!audio || !settings.sound) return;
+  const pan = Math.random() * 1.2 - 0.6;
+  audioTone({ f0: 310, f1: 280, duration: 0.38, type: 'sine', peak: 0.05, attack: 0.08, pan });
+  audioTone({ f0: 295, f1: 260, duration: 0.5, type: 'sine', peak: 0.045, attack: 0.1, delay: 0.55, pan });
+  audioTone({ f0: 620, f1: 560, duration: 0.38, type: 'triangle', peak: 0.008, attack: 0.1, pan });
+}
+
+function playFootstep(inWater, intensity = 1) {
+  if (!audio || !settings.sound) return;
+  const v = clamp(intensity, 0.5, 1.4);
+  if (inWater) {
+    audioNoiseBurst({ duration: 0.24, type: 'bandpass', f0: 1000 + Math.random() * 400, f1: 360, peak: 0.075 * v, q: 0.7, attack: 0.015 });
+    audioNoiseBurst({ duration: 0.12, type: 'highpass', f0: 1500, f1: 900, peak: 0.02 * v, q: 0.5, attack: 0.01, delay: 0.04 });
+    audioTone({ f0: 180 + Math.random() * 60, f1: 80, duration: 0.09, type: 'sine', peak: 0.026 * v, attack: 0.01 });
+  } else {
+    audioNoiseBurst({ duration: 0.085, type: 'lowpass', f0: 520 + Math.random() * 160, f1: 160, peak: 0.058 * v, q: 0.8, attack: 0.008 });
+    audioNoiseBurst({ duration: 0.05, type: 'bandpass', f0: 1600 + Math.random() * 500, f1: 800, peak: 0.017 * v, q: 1.1, attack: 0.005, delay: 0.01 });
+    audioTone({ f0: 92 + Math.random() * 16, f1: 48, duration: 0.085, type: 'sine', peak: 0.042 * v, attack: 0.006 });
+  }
+}
+
+function playSwing(kind) {
+  if (!audio || !settings.sound) return;
+  if (kind === 'knife') {
+    audioNoiseBurst({ duration: 0.15, type: 'bandpass', f0: 2600, f1: 900, peak: 0.034, q: 1.4, attack: 0.03 });
+  } else if (kind === 'axe' || kind === 'pickaxe') {
+    audioNoiseBurst({ duration: 0.26, type: 'bandpass', f0: 760, f1: 210, peak: 0.05, q: 0.9, attack: 0.05 });
+    audioTone({ f0: 150, f1: 70, duration: 0.16, type: 'sine', peak: 0.02, attack: 0.04, delay: 0.02 });
+  } else if (kind === 'hand') {
+    audioNoiseBurst({ duration: 0.14, type: 'bandpass', f0: 1200, f1: 420, peak: 0.028, q: 1.1, attack: 0.035 });
+  } else {
+    audioNoiseBurst({ duration: 0.22, type: 'bandpass', f0: 1050, f1: 340, peak: 0.04, q: 1.0, attack: 0.045 });
+  }
+}
+
+function playWoodHit() {
+  if (!audio || !settings.sound) return;
+  audioTone({ f0: 145 + Math.random() * 25, f1: 58, duration: 0.16, type: 'triangle', peak: 0.11, attack: 0.004 });
+  audioNoiseBurst({ duration: 0.11, type: 'lowpass', f0: 840, f1: 180, peak: 0.08, q: 0.9, attack: 0.004 });
+  audioNoiseBurst({ duration: 0.055, type: 'bandpass', f0: 2300, f1: 1100, peak: 0.03, q: 1.2, attack: 0.003, delay: 0.005 });
+}
+
+function playTreeCrack() {
+  if (!audio || !settings.sound) return;
+  audioNoiseBurst({ duration: 0.16, type: 'highpass', f0: 1900, f1: 650, peak: 0.11, q: 0.7, attack: 0.003 });
+  audioNoiseBurst({ duration: 0.22, type: 'bandpass', f0: 520, f1: 150, peak: 0.1, q: 1.1, attack: 0.004, delay: 0.03 });
+  audioTone({ f0: 110, f1: 42, duration: 0.35, type: 'triangle', peak: 0.15, attack: 0.006 });
+  audioNoiseBurst({ duration: 0.13, type: 'highpass', f0: 1500, f1: 500, peak: 0.07, q: 0.8, attack: 0.003, delay: 0.2 });
+}
+
+function playTreeFallImpact() {
+  if (!audio || !settings.sound) return;
+  audioTone({ f0: 72, f1: 28, duration: 0.55, type: 'sine', peak: 0.2, attack: 0.015 });
+  audioNoiseBurst({ duration: 0.75, type: 'lowpass', f0: 760, f1: 90, peak: 0.18, q: 0.6, attack: 0.02 });
+  audioNoiseBurst({ duration: 0.45, type: 'bandpass', f0: 1700, f1: 400, peak: 0.07, q: 0.7, attack: 0.02, delay: 0.03 });
+  audioNoiseBurst({ duration: 0.3, type: 'bandpass', f0: 900, f1: 300, peak: 0.065, q: 0.8, attack: 0.02, delay: 0.16 });
+  audioTone({ f0: 130, f1: 55, duration: 0.24, type: 'triangle', peak: 0.075, attack: 0.01, delay: 0.22 });
+}
+
+function playPickup() {
+  if (!audio || !settings.sound) return;
+  audioTone({ f0: 620, f1: 700, duration: 0.1, type: 'triangle', peak: 0.048, attack: 0.008 });
+  audioTone({ f0: 930, f1: 1040, duration: 0.16, type: 'sine', peak: 0.042, attack: 0.008, delay: 0.07 });
+  audioNoiseBurst({ duration: 0.08, type: 'bandpass', f0: 2400, f1: 1600, peak: 0.014, q: 0.8, attack: 0.01 });
+}
+
+function playDeny() {
+  if (!audio || !settings.sound) return;
+  audioTone({ f0: 230, f1: 170, duration: 0.12, type: 'triangle', peak: 0.038, attack: 0.01 });
+  audioTone({ f0: 180, f1: 135, duration: 0.14, type: 'triangle', peak: 0.03, attack: 0.01, delay: 0.11 });
+}
+
+function playBandage() {
+  if (!audio || !settings.sound) return;
+  audioNoiseBurst({ duration: 0.28, type: 'bandpass', f0: 1900, f1: 850, peak: 0.034, q: 0.7, attack: 0.03 });
+  audioNoiseBurst({ duration: 0.2, type: 'bandpass', f0: 1300, f1: 2100, peak: 0.024, q: 0.8, attack: 0.03, delay: 0.12 });
+  audioTone({ f0: 520, f1: 620, duration: 0.22, type: 'sine', peak: 0.036, attack: 0.02, delay: 0.22 });
+  audioTone({ f0: 780, f1: 880, duration: 0.34, type: 'sine', peak: 0.03, attack: 0.03, delay: 0.34 });
+}
+
+function playJump() {
+  if (!audio || !settings.sound) return;
+  audioNoiseBurst({ duration: 0.18, type: 'bandpass', f0: 480, f1: 920, peak: 0.03, q: 0.8, attack: 0.04 });
+  audioTone({ f0: 160, f1: 230, duration: 0.12, type: 'sine', peak: 0.017, attack: 0.02 });
+}
+
+function playRespawn() {
+  if (!audio || !settings.sound) return;
+  audioTone({ f0: 330, f1: 220, duration: 0.5, type: 'sine', peak: 0.046, attack: 0.08 });
+  audioTone({ f0: 220, f1: 165, duration: 0.7, type: 'sine', peak: 0.036, attack: 0.08, delay: 0.15 });
+  audioNoiseBurst({ duration: 0.5, type: 'lowpass', f0: 500, f1: 160, peak: 0.036, q: 0.5, attack: 0.12 });
+}
 
 /* --------------------------------------------------------------------------
    Updates
@@ -7587,6 +7972,8 @@ function update(dt) {
     player.stamina = Math.max(0, player.stamina - STAMINA_JUMP_COST);
     player.staminaDelay = STAMINA_REGEN_DELAY;
     if (player.stamina <= 0) player.exhausted = true;
+    playJump();
+    audioStepDistance = 0;
   }
 
   if (!player.grounded) {
@@ -7596,7 +7983,20 @@ function update(dt) {
       player.jumpY = 0;
       player.vy = 0;
       player.grounded = true;
+      playFootstep(wadeDepth > 0.06, 1.15);
     }
+  }
+
+  // ---- Footfalls: one soft step per stride on soil or a splash in water ----
+  if (player.grounded && speed > 0.35) {
+    audioStepDistance += speed * dt;
+    const strideLength = sprinting ? 1.8 : 1.35;
+    if (audioStepDistance >= strideLength) {
+      audioStepDistance -= strideLength;
+      playFootstep(wadeDepth > 0.06, sprinting ? 1.15 : clamp(speed / WALK_SPEED, 0.55, 1));
+    }
+  } else if (speed < 0.1) {
+    audioStepDistance = Math.min(audioStepDistance, 0.5);
   }
 
   // ---- Head bob (subtle, and disabled with reduced-motion preference) ----
@@ -8109,6 +8509,7 @@ function frame(now) {
 
   if (state === 'playing') update(dt);
   render(now);
+  updateAudio(dt);
 
   requestAnimationFrame(frame);
 }
