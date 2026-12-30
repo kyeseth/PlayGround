@@ -1,8 +1,8 @@
 /* ==========================================================================
    Flat. — a barebone first-person walk
-   No libraries. WebGL 2 draws an endless gently rolling forest floor with
-   instanced 3D grass tufts and scattered spruce trees rooted in a shared
-   analytic height field.
+   No libraries. WebGL 2 draws a gently rolling island forest floor inside a
+   charted 35 x 35 km world, with instanced 3D grass tufts and scattered spruce
+   trees rooted in a shared analytic height field.
    ========================================================================== */
 
 const byId = (id) => document.getElementById(id);
@@ -24,6 +24,9 @@ const staminaFill = byId('stamina-fill');
 const staminaValue = byId('stamina-value');
 const compassWindow = byId('compass-window');
 const compassTrack = byId('compass-track');
+const minimapCanvas = byId('minimap-canvas');
+const minimapCoords = byId('minimap-coords');
+const minimapRegion = byId('minimap-region');
 const startScreen = byId('start-screen');
 const pauseScreen = byId('pause-screen');
 const settingsScreen = byId('settings-screen');
@@ -623,22 +626,82 @@ const FOG_POWER = 1.35;
 const NEAR_CLIP = 0.06;
 const FAR_CLIP = 520;
 
-// Gentle rolling terrain: two long swells plus a small ripple (about ±1.7 m).
-// The same formula is used by the ground mesh, grass, trees and the camera,
-// so everything stays rooted to the ground.
+// The charted world: one natural, irregular island inside a 35 x 35 km square.
+// The open sea wraps the coast on every side, and the map edge is a hard bound
+// for the walker. Coordinates are metres from the spawning clearing (0, 0);
+// north is -Z, east is +X.
+const WORLD_SIZE = 35000;
+const WORLD_HALF = 17500;
+const INV_WORLD_HALF = 1 / WORLD_HALF;
+
+// Gentle rolling terrain near the clearing: two long swells plus a small
+// ripple (about ±1.7 m). The same formula is used by the ground mesh, grass,
+// trees and the camera, so everything stays rooted to the ground.
 const TERRAIN = {
   a1: 1.05, f1: 0.048, p1: 0.7, q1: -0.35,
   a2: 0.5, f2: 0.092, p2: 1.9, dx2: 0.8, dz2: 0.6,
   a3: 0.22, f3: 0.165, p3: 0.3, dx3: 0.5, dz3: -0.866,
 };
 
+// Natural coastline. A radial baseline is warped by angular harmonics for
+// broad lobes, finer wavelets for ragged coves, and a handful of broad bays
+// and headlands. Values are normalised to the 35 km half-extent ([-1, 1]),
+// leaving a ring of open water between the shore and the square map edge.
+const COAST = {
+  baseRadius: 0.775,
+  harmonics: [
+    { amp: 0.065, freq: 2, phase: 0.55 },
+    { amp: 0.048, freq: 3, phase: -1.05 },
+    { amp: 0.030, freq: 5, phase: 2.15 },
+    { amp: 0.017, freq: 7, phase: 0.35 },
+  ],
+  // [centreU, centreV, radiusU, radiusV, strength] — negative cuts a bay,
+  // positive pushes a headland or cape out into the sea.
+  features: [
+    [0.42, 0.40, 0.18, 0.24, -0.11],
+    [-0.47, -0.46, 0.22, 0.14, -0.09],
+    [0.74, -0.30, 0.13, 0.20, 0.085],
+    [-0.24, 0.72, 0.17, 0.13, 0.07],
+    [-0.74, 0.08, 0.13, 0.20, -0.09],
+    [0.20, -0.72, 0.14, 0.12, -0.065],
+  ],
+  details: [
+    { amp: 0.024, freq: 9, innerAmp: 2.3, innerFreq: 3, innerPhase: 0.7, phase: 1.4 },
+    { amp: 0.012, freq: 15, innerAmp: 1.8, innerFreq: 5, innerPhase: -0.5, phase: 0.8 },
+  ],
+  landRamp: 0.020, // normalised run from the shore up to the full land height
+};
+
+// Broad highland relief away from the clearing. Below innerRadius the original
+// rolling ground is untouched, so the starting meadow and its props still look
+// exactly as they did; further out, long ridges rise up to about 40 m.
+const HIGHLANDS = {
+  innerRadius: 420,
+  outerRadius: 2600,
+  height: 36,
+  base: 0.56,
+  wave1Amp: 0.27, wave1Fx: 0.00052, wave1Fz: 0.00044, wave1P: 0.6, wave1Q: -0.3,
+  wave2Amp: 0.20, wave2Fx: 0.00084, wave2Fz: -0.000744, wave2P: 2.1,
+  wave3Amp: 0.11, wave3Fx: 0.002322, wave3Fz: 0.00135, wave3P: 0.4,
+};
+
+// Continental shelf and deep basin outside the coast (metres of depth below
+// the shared water table, as a function of normalised distance from shore).
+const OCEAN_DEPTHS = {
+  shallowDepth: 0.85, shallowEnd: 0.006,
+  midDepth: 3.6, midStart: 0.004, midEnd: 0.032,
+  deepDepth: 28, deepStart: 0.024, deepEnd: 0.14,
+};
+
 // Water system: a shared water table fills smooth, world-anchored basins in
-// the rolling terrain. Low-frequency domain-warped waves carve endless ponds,
-// lakes and connecting channels; each world also gets one starter pond just
-// ahead of the clearing so the water is easy to find on a first walk.
+// the rolling terrain. Low-frequency domain-warped waves carve ponds, lakes
+// and connecting channels across the island; each world also gets one starter
+// pond just ahead of the clearing so the water is easy to find on a first walk.
 const WATER_LEVEL = -1.05;
 const WATER_BASIN_DEPTH = 1.5;
 const MAX_WADE_DEPTH = 1.15;
+const WATER_FADE_START = 240;
+const WATER_FADE_END = 380;
 const WATER_FIELD = {
   freqX: 0.047,
   freqZ: 0.041,
@@ -658,6 +721,55 @@ function baseTerrainHeight(x, z) {
     t.a2 * Math.sin((x * t.dx2 + z * t.dz2) * t.f2 + t.p2) +
     t.a3 * Math.sin((x * t.dx3 + z * t.dz3) * t.f3 + t.p3)
   );
+}
+
+// Signed distance from the natural coastline in normalised map units
+// (positive inland, negative out to sea).
+function coastEdge(x, z) {
+  const u = x * INV_WORLD_HALF;
+  const v = z * INV_WORLD_HALF;
+  const r = Math.hypot(u, v);
+  const th = Math.atan2(v, u);
+  let radius = COAST.baseRadius;
+  for (let i = 0; i < COAST.harmonics.length; i++) {
+    const h = COAST.harmonics[i];
+    radius += h.amp * Math.sin(th * h.freq + h.phase);
+  }
+  let detail = 0;
+  for (let i = 0; i < COAST.details.length; i++) {
+    const d = COAST.details[i];
+    detail += d.amp * Math.sin(th * d.freq + d.innerAmp * Math.sin(th * d.innerFreq + d.innerPhase) + d.phase);
+  }
+  let edge = radius + detail - r;
+  for (let i = 0; i < COAST.features.length; i++) {
+    const f = COAST.features[i];
+    const du = (u - f[0]) / f[2];
+    const dv = (v - f[1]) / f[3];
+    edge += f[4] * Math.exp(-(du * du + dv * dv));
+  }
+  return edge;
+}
+
+function highlandHeight(x, z) {
+  const h = HIGHLANDS;
+  const away = smoothstepRange(h.innerRadius, h.outerRadius, Math.hypot(x, z));
+  if (away <= 0) return 0;
+  const ridge =
+    h.base +
+    h.wave1Amp * Math.sin(x * h.wave1Fx + h.wave1P) * Math.cos(z * h.wave1Fz + h.wave1Q) +
+    h.wave2Amp * Math.sin(x * h.wave2Fx + z * h.wave2Fz + h.wave2P) +
+    h.wave3Amp * Math.sin(x * h.wave3Fx + z * h.wave3Fz + h.wave3P);
+  return away * Math.max(0, ridge) * h.height;
+}
+
+function oceanHeightFromEdge(edge) {
+  const o = OCEAN_DEPTHS;
+  const d = Math.max(0, -edge);
+  const depth =
+    o.shallowDepth * smoothstepRange(0, o.shallowEnd, d) +
+    o.midDepth * smoothstepRange(o.midStart, o.midEnd, d) +
+    o.deepDepth * smoothstepRange(o.deepStart, o.deepEnd, d);
+  return WATER_LEVEL - depth;
 }
 
 function lakeNoiseField(x, z, offset, phase) {
@@ -687,19 +799,33 @@ function lakeKernel(x, z) {
 }
 
 function terrainHeightWith(x, z, offset, phase, starterPond) {
-  const base = baseTerrainHeight(x, z);
+  const edge = coastEdge(x, z);
+  if (edge <= 0) return oceanHeightFromEdge(edge);
+  const base = baseTerrainHeight(x, z) + highlandHeight(x, z);
   const lake = lakeKernelAt(x, z, offset, phase, starterPond);
-  if (lake <= 0.0001) return base;
-  const bottom = WATER_LEVEL - WATER_BASIN_DEPTH * lake;
-  return base + (bottom - base) * lake;
+  let height = base;
+  if (lake > 0.0001) {
+    const bottom = WATER_LEVEL - WATER_BASIN_DEPTH * lake;
+    height = base + (bottom - base) * lake;
+  }
+  // Land rises out of the shallows at the shore before blending into the
+  // rolling meadow and highland ridges.
+  const ramp = smoothstepRange(0, COAST.landRamp, edge);
+  return WATER_LEVEL + (height - WATER_LEVEL) * ramp;
 }
 
 function terrainHeight(x, z) {
-  const base = baseTerrainHeight(x, z);
+  const edge = coastEdge(x, z);
+  if (edge <= 0) return oceanHeightFromEdge(edge);
+  const base = baseTerrainHeight(x, z) + highlandHeight(x, z);
   const lake = lakeKernel(x, z);
-  if (lake <= 0.0001) return base;
-  const bottom = WATER_LEVEL - WATER_BASIN_DEPTH * lake;
-  return base + (bottom - base) * lake;
+  let height = base;
+  if (lake > 0.0001) {
+    const bottom = WATER_LEVEL - WATER_BASIN_DEPTH * lake;
+    height = base + (bottom - base) * lake;
+  }
+  const ramp = smoothstepRange(0, COAST.landRamp, edge);
+  return WATER_LEVEL + (height - WATER_LEVEL) * ramp;
 }
 
 // Height the walker's feet rest at. Deep water acts like a gentle float: the
@@ -713,22 +839,46 @@ function waterDepthAt(x, z) {
 }
 
 function terrainGradient(x, z) {
-  const t = TERRAIN;
-  const cos1 = Math.cos(x * t.f1 + t.p1);
-  const sin1 = Math.sin(x * t.f1 + t.p1);
-  const cosZ = Math.cos(z * t.f1 + t.q1);
-  const sinZ = Math.sin(z * t.f1 + t.q1);
-  const phase2 = (x * t.dx2 + z * t.dz2) * t.f2 + t.p2;
-  const phase3 = (x * t.dx3 + z * t.dz3) * t.f3 + t.p3;
-  const cos2 = Math.cos(phase2) * t.a2 * t.f2;
-  const cos3 = Math.cos(phase3) * t.a3 * t.f3;
+  const e = 0.5;
   return [
-    t.a1 * cos1 * t.f1 * cosZ + cos2 * t.dx2 + cos3 * t.dx3,
-    -t.a1 * sin1 * t.f1 * sinZ + cos2 * t.dz2 + cos3 * t.dz3,
+    (terrainHeight(x + e, z) - terrainHeight(x - e, z)) / (2 * e),
+    (terrainHeight(x, z + e) - terrainHeight(x, z - e)) / (2 * e),
   ];
 }
 
 const glslNumber = (value) => Number(value).toFixed(6);
+
+function coastGlsl() {
+  const harmonics = COAST.harmonics
+    .map((h) => `    + ${glslNumber(h.amp)} * sin(th * ${glslNumber(h.freq)} + ${glslNumber(h.phase)})`)
+    .join('\n');
+  const details = COAST.details
+    .map((d) => `    + ${glslNumber(d.amp)} * sin(th * ${glslNumber(d.freq)} + ${glslNumber(d.innerAmp)} * sin(th * ${glslNumber(d.innerFreq)} + ${glslNumber(d.innerPhase)}) + ${glslNumber(d.phase)})`)
+    .join('\n');
+  const features = COAST.features
+    .map((f) => {
+      const u = glslNumber(f[0]);
+      const v = glslNumber(f[1]);
+      const ru = glslNumber(f[2]);
+      const rv = glslNumber(f[3]);
+      return `  fd = (q - vec2(${u}, ${v})) / vec2(${ru}, ${rv});\n  edge += ${glslNumber(f[4])} * exp(-dot(fd, fd));`;
+    })
+    .join('\n');
+  return `float coastEdge(vec2 p) {
+  vec2 q = p * ${glslNumber(INV_WORLD_HALF)};
+  float r = length(q);
+  // atan(0, 0) is undefined in GLSL, so pin the chart centre to a stable angle.
+  float th = r > 1e-6 ? atan(q.y, q.x) : 0.0;
+  float radius = ${glslNumber(COAST.baseRadius)}
+${harmonics};
+  float detail = 0.0
+${details};
+  float edge = radius + detail - r;
+  vec2 fd;
+${features}
+  return edge;
+}`;
+}
 
 const TERRAIN_GLSL = `
 uniform vec2 uWaterOffset;
@@ -736,6 +886,26 @@ uniform vec3 uWaterPhase;
 uniform vec4 uStarterPond; // x, z, radius, active
 uniform float uWaterLevel;
 uniform float uWaterDepth;
+
+${coastGlsl()}
+
+float highlandHeight(vec2 p) {
+  float away = smoothstep(${glslNumber(HIGHLANDS.innerRadius)}, ${glslNumber(HIGHLANDS.outerRadius)}, length(p));
+  if (away <= 0.0) return 0.0;
+  float ridge = ${glslNumber(HIGHLANDS.base)}
+    + ${glslNumber(HIGHLANDS.wave1Amp)} * sin(p.x * ${glslNumber(HIGHLANDS.wave1Fx)} + ${glslNumber(HIGHLANDS.wave1P)}) * cos(p.y * ${glslNumber(HIGHLANDS.wave1Fz)} + ${glslNumber(HIGHLANDS.wave1Q)})
+    + ${glslNumber(HIGHLANDS.wave2Amp)} * sin(p.x * ${glslNumber(HIGHLANDS.wave2Fx)} + p.y * ${glslNumber(HIGHLANDS.wave2Fz)} + ${glslNumber(HIGHLANDS.wave2P)})
+    + ${glslNumber(HIGHLANDS.wave3Amp)} * sin(p.x * ${glslNumber(HIGHLANDS.wave3Fx)} + p.y * ${glslNumber(HIGHLANDS.wave3Fz)} + ${glslNumber(HIGHLANDS.wave3P)});
+  return away * max(0.0, ridge) * ${glslNumber(HIGHLANDS.height)};
+}
+
+float oceanHeight(float edge) {
+  float d = max(0.0, -edge);
+  float depth = ${glslNumber(OCEAN_DEPTHS.shallowDepth)} * smoothstep(0.0, ${glslNumber(OCEAN_DEPTHS.shallowEnd)}, d)
+    + ${glslNumber(OCEAN_DEPTHS.midDepth)} * smoothstep(${glslNumber(OCEAN_DEPTHS.midStart)}, ${glslNumber(OCEAN_DEPTHS.midEnd)}, d)
+    + ${glslNumber(OCEAN_DEPTHS.deepDepth)} * smoothstep(${glslNumber(OCEAN_DEPTHS.deepStart)}, ${glslNumber(OCEAN_DEPTHS.deepEnd)}, d);
+  return uWaterLevel - depth;
+}
 
 float baseTerrainHeight(vec2 p) {
   return ${glslNumber(TERRAIN.a1)} * sin(p.x * ${glslNumber(TERRAIN.f1)} + ${glslNumber(TERRAIN.p1)}) * cos(p.y * ${glslNumber(TERRAIN.f1)} + ${glslNumber(TERRAIN.q1)})
@@ -762,18 +932,24 @@ float lakeKernel(vec2 p) {
 }
 
 float terrainHeight(vec2 p) {
-  float base = baseTerrainHeight(p);
+  float edge = coastEdge(p);
+  if (edge <= 0.0) return oceanHeight(edge);
+  float base = baseTerrainHeight(p) + highlandHeight(p);
   float lake = lakeKernel(p);
-  if (lake <= 0.0001) return base;
-  float bottom = uWaterLevel - uWaterDepth * lake;
-  return mix(base, bottom, lake);
+  float h = base;
+  if (lake > 0.0001) {
+    float bottom = uWaterLevel - uWaterDepth * lake;
+    h = mix(base, bottom, lake);
+  }
+  float ramp = smoothstep(0.0, ${glslNumber(COAST.landRamp)}, edge);
+  return uWaterLevel + (h - uWaterLevel) * ramp;
 }
 `;
 
 // Grass layers. Each layer is a tile of tufts, built once at start-up and
 // repeated in whole periods around the camera by the vertex shader. Every
 // blade fades to zero before its tile wraps at the edge, so the meadow stays
-// anchored to the ground and endless in every direction.
+// anchored to the ground and seamless in every direction.
 const GRASS_LAYERS = [
   {
     cellSize: 0.9,
@@ -1209,12 +1385,14 @@ ${TERRAIN_GLSL}
 
 out vec3 vWorld;
 out vec3 vNormal;
+out float vEdge;
 
 void main() {
   vec2 xz = uCamPos.xz + aOffset;
   float h = terrainHeight(xz);
   vec3 world = vec3(xz.x, h, xz.y);
   vWorld = world;
+  vEdge = coastEdge(xz);
   // Finite-difference normal so the pond banks catch the same rolling light.
   float e = 0.32;
   float hx = terrainHeight(xz + vec2(e, 0.0));
@@ -1229,6 +1407,7 @@ precision highp float;
 
 in vec3 vWorld;
 in vec3 vNormal;
+in float vEdge;
 out vec4 outColor;
 
 uniform vec3 uCamPos;
@@ -1264,6 +1443,7 @@ float vnoise(vec2 p) {
 void main() {
   vec2 p = vWorld.xz;
   float dist = distance(vWorld, uCamPos);
+  float edge = vEdge;
 
   // Shared grass clump field: lush mossy patches under thick tufts, worn warm
   // soil where the meadow is bare. Used here so ground and tufts agree.
@@ -1299,6 +1479,13 @@ void main() {
   float wetBand = smoothstep(uWaterLevel + 0.62, uWaterLevel + 0.02, vWorld.y);
   vec3 silt = vec3(0.36, 0.31, 0.21) * (0.78 + 0.3 * patches) * mix(vec3(1.04, 0.98, 0.9), vec3(0.92, 1.0, 1.0), drift);
   ground = mix(ground, mix(ground * 0.66, silt, 0.52), wetBand * 0.62);
+
+  // Pale sand along the island's beaches and across the shallow shelf.
+  vec3 sandCol = vec3(0.60, 0.54, 0.38) * (0.84 + 0.26 * patches) * mix(vec3(1.05, 1.0, 0.9), vec3(0.94, 1.0, 1.0), drift);
+  float beach = smoothstep(-0.009, -0.0005, edge) * (1.0 - smoothstep(0.008, 0.019, edge));
+  beach *= smoothstep(uWaterLevel + 0.02, uWaterLevel + 0.42, vWorld.y);
+  ground = mix(ground, sandCol, beach * 0.7);
+
   float submerged = smoothstep(uWaterLevel + 0.02, uWaterLevel - 0.24, vWorld.y);
   if (submerged > 0.001) {
     vec2 cp = p * 2.35;
@@ -1309,6 +1496,8 @@ void main() {
     ground = mix(ground, bed, submerged * 0.82);
     ground += vec3(0.12, 0.15, 0.10) * uFlatLight * caustic * submerged * 0.55;
   }
+  float shelf = (1.0 - smoothstep(-0.055, -0.004, edge)) * smoothstep(-0.11, -0.05, edge);
+  ground = mix(ground, sandCol * 0.78, shelf * 0.52);
 
   // Gentle daylight lift so the floor sits well under the pale sky.
   ground = ground * 1.08 + vec3(0.012, 0.012, 0.006);
@@ -1513,11 +1702,14 @@ out vec3 vWorld;
 out float vDepth;
 out float vFog;
 out vec3 vFogColor;
+out float vOcean;
 
 void main() {
   vec2 xz = uCamPos.xz + aOffset;
   float ground = terrainHeight(xz);
   float depth = uWaterLevel - ground;
+  float edge = coastEdge(xz);
+  vOcean = smoothstep(0.003, -0.003, edge);
   vec2 toCam = xz - uCamPos.xz;
   float dist = length(toCam);
   float edgeFade = 1.0 - smoothstep(uFadeStart, uFadeEnd, dist);
@@ -1550,6 +1742,7 @@ in vec3 vWorld;
 in float vDepth;
 in float vFog;
 in vec3 vFogColor;
+in float vOcean;
 out vec4 outColor;
 
 uniform vec3 uCamPos;
@@ -1614,10 +1807,17 @@ void main() {
     * (1.0 - smoothstep(0.0, 0.6, R.y));
   reflection += uGlowTint * glowRefl * 0.35;
 
-  // Water body: green-brown shallows sinking into cool teal depths.
+  // Water body: green-brown pond shallows, bright turquoise sea shelf and
+  // cool deep ocean water.
   float deep = smoothstep(0.0, 0.95, vDepth);
-  vec3 shallowCol = vec3(0.17, 0.25, 0.17) * uSceneLight;
-  vec3 deepCol = vec3(0.035, 0.105, 0.115) * mix(vec3(1.0), uSceneLight, 0.85);
+  vec3 pondShallow = vec3(0.17, 0.25, 0.17) * uSceneLight;
+  vec3 seaShallow = vec3(0.10, 0.32, 0.34) * mix(vec3(1.0), uSceneLight, 0.92);
+  vec3 shallowCol = mix(pondShallow, seaShallow, vOcean);
+  vec3 deepCol = mix(
+    vec3(0.035, 0.105, 0.115),
+    vec3(0.020, 0.082, 0.125),
+    vOcean
+  ) * mix(vec3(1.0), uSceneLight, 0.85);
   vec3 body = mix(shallowCol, deepCol, deep);
   body *= 0.72 + 0.35 * max(dot(n, uLightDir), 0.0);
   body += uAmbientColor * vec3(0.035, 0.05, 0.055);
@@ -1638,7 +1838,8 @@ void main() {
 
   col = clamp(col, 0.0, 1.0);
   col = mix(col, vFogColor, vFog);
-  float alpha = smoothstep(0.0, 0.16, vDepth) * mix(0.52, 0.90, deep);
+  float alpha = smoothstep(0.0, 0.115, vDepth) * mix(0.52, 0.90, deep);
+  alpha = mix(alpha, min(1.0, alpha + 0.24), vOcean * smoothstep(0.01, 0.12, vDepth));
   alpha = mix(alpha, 1.0, vFog * 0.85);
   float dither = (hash21(gl_FragCoord.xy) - 0.5) / 255.0;
   outColor = vec4(col + dither, clamp(alpha, 0.0, 1.0));
@@ -2782,11 +2983,21 @@ function vegetationForCell(cx, cz) {
     const y = terrainHeight(x, z);
     const depth = WATER_LEVEL - y;
     if (depth > 0.95) continue;
+    const edge = coastEdge(x, z);
+    // Keep the open sea clear; only a sparse fringe of coastal reeds may
+    // follow the shoreline where the shelf meets the surf.
+    if (edge < -0.0022) continue;
 
     const roll = vegCellHash(cx, cz, salt + 4);
     const roll2 = vegCellHash(cx, cz, salt + 5);
 
     if (depth > 0.16) {
+      if (edge < 0.0012) {
+        if (depth < 0.30 && roll < 0.18) {
+          pushVegetationCard(cards, cx, cz, attempt, x, z, y, VEG_CELLS.reeds, depth);
+        }
+        continue;
+      }
       // In the pond: lily pads float on the surface and reeds break the
       // shallows, while open deep water stays clear.
       if (depth < 0.82 && roll < 0.55) {
@@ -2799,10 +3010,13 @@ function vegetationForCell(cx, cz) {
     }
 
     if (depth > -0.24) {
-      // Muddy waterline band: reeds and low rosettes hug the bank.
-      if (roll < 0.48) {
+      // Muddy waterline band: reeds and low rosettes hug the bank. Sea
+      // beaches stay more open than the lush pond margins.
+      const shoreReed = edge < 0.0012 ? 0.16 : 0.48;
+      const shoreHerb = edge < 0.0012 ? 0.24 : 0.66;
+      if (roll < shoreReed) {
         pushVegetationCard(cards, cx, cz, attempt, x, z, y, VEG_CELLS.reeds, depth);
-      } else if (roll < 0.66 && depth < -0.07) {
+      } else if (roll < shoreHerb && depth < -0.07) {
         pushVegetationCard(cards, cx, cz, attempt, x, z, y, VEG_CELLS.herb, depth);
       }
       continue;
@@ -6280,6 +6494,8 @@ function createWaterMesh(gl, program) {
     { cells: 12, step: 1.2 },
     { cells: 10, step: 3.2 },
     { cells: 12, step: 8.5 },
+    { cells: 8, step: 25 },
+    { cells: 6, step: 42 },
   ];
   let distance = 0;
   for (const ring of rings) {
@@ -6685,6 +6901,260 @@ function updateCompass(force = false) {
 }
 
 /* --------------------------------------------------------------------------
+   Mini map — a baked top-down chart of the whole 35 x 35 km island plus a
+   live marker for the walker's position and heading. North is up, matching
+   the compass ribbon, and the map refreshes when a new world seed changes the
+   inland lakes and forest tint.
+   -------------------------------------------------------------------------- */
+
+const MINIMAP_SIZE = 448;
+const MINIMAP_TAU = Math.PI * 2;
+const minimapTerrain = document.createElement('canvas');
+minimapTerrain.width = MINIMAP_SIZE;
+minimapTerrain.height = MINIMAP_SIZE;
+const minimapCtx = minimapCanvas ? minimapCanvas.getContext('2d') : null;
+let minimapReady = false;
+let minimapLastX = NaN;
+let minimapLastZ = NaN;
+let minimapLastYaw = NaN;
+let minimapLastCoordText = '';
+let minimapLastRegionText = '';
+
+function buildMinimapTerrain() {
+  if (!minimapCtx) return;
+  const size = MINIMAP_SIZE;
+  const terrainCtx = minimapTerrain.getContext('2d');
+  if (!terrainCtx) return;
+  const heights = new Float32Array(size * size);
+  const edges = new Float32Array(size * size);
+  const cell = WORLD_SIZE / size;
+  const half = WORLD_HALF;
+  const mixN = (a, b, t) => a + (b - a) * t;
+
+  // Pass 1: sample the same height field the 3D island is built from.
+  let idx = 0;
+  for (let py = 0; py < size; py++) {
+    const z = -half + (py + 0.5) * cell;
+    for (let px = 0; px < size; px++, idx++) {
+      const x = -half + (px + 0.5) * cell;
+      edges[idx] = coastEdge(x, z);
+      heights[idx] = terrainHeight(x, z);
+    }
+  }
+
+  // Pass 2: paint sea, shelf, beaches, meadow, spruce woods, highlands and
+  // lakes, with hill shading taken from neighbouring height samples.
+  const image = terrainCtx.createImageData(size, size);
+  const data = image.data;
+  idx = 0;
+  for (let py = 0; py < size; py++) {
+    const z = -half + (py + 0.5) * cell;
+    for (let px = 0; px < size; px++, idx++) {
+      const x = -half + (px + 0.5) * cell;
+      const h = heights[idx];
+      const edge = edges[idx];
+      let r;
+      let g;
+      let b;
+
+      if (h <= WATER_LEVEL + 0.015) {
+        const depth = Math.max(0, WATER_LEVEL - h);
+        const shelf = 1 - smoothstepRange(0, 3.4, depth);
+        if (edge > 0) {
+          // Inland ponds and lake channels in the same teal family as the sea.
+          r = 40 + 28 * shelf;
+          g = 100 + 34 * shelf;
+          b = 108 + 28 * shelf;
+        } else {
+          // Open sea deepening from a pale turquoise shelf to deep navy-teal.
+          const mid = 1 - smoothstepRange(3, 14, depth);
+          r = 12 + 16 * mid + 46 * shelf;
+          g = 39 + 31 * mid + 44 * shelf;
+          b = 51 + 30 * mid + 28 * shelf;
+        }
+      } else {
+        const hn = clamp((h - 0.05) / 36, 0, 1);
+        // Low meadow green warming into olive upland and pale rocky tops.
+        let lr = 112;
+        let lg = 139;
+        let lb = 86;
+        const upland = smoothstepRange(0.12, 0.72, hn);
+        lr = mixN(lr, 137, upland);
+        lg = mixN(lg, 139, upland);
+        lb = mixN(lb, 96, upland);
+        const peak = smoothstepRange(0.62, 0.98, hn);
+        lr = mixN(lr, 163, peak);
+        lg = mixN(lg, 155, peak);
+        lb = mixN(lb, 125, peak);
+
+        // Spruce groves, kept off the shoreline.
+        const forest = smoothstepRange(0.4, 0.63, sampleForestField(x, z))
+          * smoothstepRange(0.08, 0.3, edge);
+        lr = mixN(lr, 57, forest * 0.52);
+        lg = mixN(lg, 96, forest * 0.52);
+        lb = mixN(lb, 76, forest * 0.52);
+
+        // Hill shading: light from the north-west lifts seaward slopes.
+        const hl = heights[py * size + Math.max(0, px - 1)];
+        const hr = heights[py * size + Math.min(size - 1, px + 1)];
+        const hu = heights[Math.max(0, py - 1) * size + px];
+        const hd = heights[Math.min(size - 1, py + 1) * size + px];
+        const slopeX = (hr - hl) / (2 * cell);
+        const slopeZ = (hd - hu) / (2 * cell);
+        const relief = clamp(0.98 + (slopeX + slopeZ) * 5.2, 0.74, 1.22);
+        const mottle = 0.96 + 0.08 * valueNoise(x * 0.0009 + 31.7, z * 0.0009 - 12.4);
+        const shade = relief * mottle;
+
+        // Sandy beach band tracing the natural coastline.
+        const sand = (1 - smoothstepRange(0.002, 0.012, edge)) * (1 - smoothstepRange(0.9, 1.15, hn));
+        lr = mixN(lr, 208, sand * 0.86);
+        lg = mixN(lg, 193, sand * 0.86);
+        lb = mixN(lb, 146, sand * 0.86);
+
+        r = lr * shade;
+        g = lg * shade;
+        b = lb * shade;
+      }
+
+      const o = idx * 4;
+      data[o] = clamp(r, 0, 255);
+      data[o + 1] = clamp(g, 0, 255);
+      data[o + 2] = clamp(b, 0, 255);
+      data[o + 3] = 255;
+    }
+  }
+  terrainCtx.putImageData(image, 0, 0);
+
+  // Faint 5 km divisions (seven cells span the 35 km chart).
+  terrainCtx.save();
+  terrainCtx.strokeStyle = 'rgba(243, 239, 227, 0.08)';
+  terrainCtx.lineWidth = 1;
+  for (let i = 1; i < 7; i++) {
+    const p = Math.round((i / 7) * size) + 0.5;
+    terrainCtx.beginPath();
+    terrainCtx.moveTo(p, 0);
+    terrainCtx.lineTo(p, size);
+    terrainCtx.stroke();
+    terrainCtx.beginPath();
+    terrainCtx.moveTo(0, p);
+    terrainCtx.lineTo(size, p);
+    terrainCtx.stroke();
+  }
+  terrainCtx.strokeStyle = 'rgba(5, 16, 13, 0.36)';
+  terrainCtx.lineWidth = Math.max(2, size * 0.014);
+  terrainCtx.strokeRect(0, 0, size, size);
+  terrainCtx.restore();
+
+  minimapReady = true;
+  minimapLastX = NaN;
+  minimapLastZ = NaN;
+  minimapLastYaw = NaN;
+  minimapLastCoordText = '';
+  minimapLastRegionText = '';
+}
+
+function formatChartCoords(x, z) {
+  const km = (value) => (Math.abs(value) / 1000).toFixed(1);
+  return `${x >= 0 ? 'E' : 'W'} ${km(x)} · ${z <= 0 ? 'N' : 'S'} ${km(z)}`;
+}
+
+function minimapRegionAt(x, z) {
+  const edge = coastEdge(x, z);
+  if (edge < -0.001) return 'Open sea';
+  const height = terrainHeight(x, z);
+  if (height < WATER_LEVEL - 0.03) return 'Lake';
+  if (edge < 0.022) return 'Shoreline';
+  if (highlandHeight(x, z) > 15) return 'Highlands';
+  if (sampleForestField(x, z) > 0.54) return 'Sprucewood';
+  return 'Meadow';
+}
+
+function drawMinimapMarker() {
+  const size = MINIMAP_SIZE;
+  const u = size / 448;
+  const px = (clamp(player.x / WORLD_HALF, -1, 1) + 1) * 0.5 * size;
+  const py = (clamp(player.z / WORLD_HALF, -1, 1) + 1) * 0.5 * size;
+
+  minimapCtx.clearRect(0, 0, size, size);
+  minimapCtx.drawImage(minimapTerrain, 0, 0);
+
+  // Faint ring marking the spawning clearing at the chart's centre.
+  minimapCtx.beginPath();
+  minimapCtx.arc(size * 0.5, size * 0.5, 5.5 * u, 0, MINIMAP_TAU);
+  minimapCtx.strokeStyle = 'rgba(243, 239, 227, 0.5)';
+  minimapCtx.lineWidth = 2 * u;
+  minimapCtx.stroke();
+
+  minimapCtx.save();
+  minimapCtx.translate(px, py);
+  minimapCtx.rotate(player.yaw);
+
+  // Soft golden view cone spreading ahead of the walker.
+  const coneRadius = 92 * u;
+  const cone = minimapCtx.createRadialGradient(0, 0, 3 * u, 0, 0, coneRadius);
+  cone.addColorStop(0, 'rgba(255, 207, 92, 0.5)');
+  cone.addColorStop(0.5, 'rgba(255, 207, 92, 0.18)');
+  cone.addColorStop(1, 'rgba(255, 207, 92, 0)');
+  minimapCtx.fillStyle = cone;
+  minimapCtx.beginPath();
+  minimapCtx.moveTo(0, 0);
+  minimapCtx.arc(0, 0, coneRadius, -Math.PI / 2 - 0.58, -Math.PI / 2 + 0.58);
+  minimapCtx.closePath();
+  minimapCtx.fill();
+
+  // Halo and pointed heading marker.
+  minimapCtx.beginPath();
+  minimapCtx.arc(0, 0, 29 * u, 0, MINIMAP_TAU);
+  minimapCtx.strokeStyle = 'rgba(255, 207, 92, 0.42)';
+  minimapCtx.lineWidth = 3 * u;
+  minimapCtx.stroke();
+
+  minimapCtx.beginPath();
+  minimapCtx.moveTo(0, -28 * u);
+  minimapCtx.lineTo(19 * u, 18 * u);
+  minimapCtx.lineTo(0, 10 * u);
+  minimapCtx.lineTo(-19 * u, 18 * u);
+  minimapCtx.closePath();
+  minimapCtx.fillStyle = '#ffcf5c';
+  minimapCtx.strokeStyle = 'rgba(5, 16, 13, 0.92)';
+  minimapCtx.lineWidth = 6 * u;
+  minimapCtx.lineJoin = 'round';
+  minimapCtx.stroke();
+  minimapCtx.fill();
+
+  minimapCtx.beginPath();
+  minimapCtx.arc(0, 2 * u, 4.4 * u, 0, MINIMAP_TAU);
+  minimapCtx.fillStyle = '#fff6d8';
+  minimapCtx.fill();
+  minimapCtx.restore();
+}
+
+function updateMinimap(force = false) {
+  if (!minimapCtx) return;
+  const coordText = formatChartCoords(player.x, player.z);
+  if (force || coordText !== minimapLastCoordText) {
+    minimapLastCoordText = coordText;
+    if (minimapCoords) minimapCoords.textContent = coordText;
+  }
+  const regionText = minimapRegionAt(player.x, player.z);
+  if (force || regionText !== minimapLastRegionText) {
+    minimapLastRegionText = regionText;
+    if (minimapRegion) minimapRegion.textContent = regionText;
+  }
+  if (!minimapReady) return;
+
+  const moved = Math.abs(player.x - minimapLastX) + Math.abs(player.z - minimapLastZ);
+  let turn = Math.abs(player.yaw - minimapLastYaw);
+  if (turn > Math.PI) turn = MINIMAP_TAU - turn;
+  if (!force && moved < 0.4 && turn < 0.0015) return;
+
+  minimapLastX = player.x;
+  minimapLastZ = player.z;
+  minimapLastYaw = player.yaw;
+  drawMinimapMarker();
+}
+
+/* --------------------------------------------------------------------------
    Formatting
    -------------------------------------------------------------------------- */
 
@@ -6772,6 +7242,7 @@ function updateHud(force = false) {
     staminaVital.classList.toggle('is-exhausted', staminaState === 'is-exhausted');
   }
   updateCompass(force);
+  updateMinimap(force);
 }
 
 function populatePauseScreen() {
@@ -6951,6 +7422,7 @@ function applyWorldLayout(seed) {
   resetVegetation();
   rebuildGrassLayers();
   resetPickups();
+  buildMinimapTerrain();
   updateWorldLabels();
 }
 
@@ -6992,6 +7464,7 @@ function resetWalk() {
   lastShownStaminaPct = -1;
   lastStaminaState = '';
   lastUserHeading = NaN;
+  lastChartEdgeToast = -Infinity;
   updateHud(true);
 }
 
@@ -7864,6 +8337,29 @@ function playRespawn() {
    Updates
    -------------------------------------------------------------------------- */
 
+// Keep the walker inside the charted 35 x 35 km square. The edge lies in open
+// sea all the way around the island, and nudging the walker back is silent
+// except for a gentle reminder when they first touch the chart's border.
+const CHART_LIMIT = WORLD_HALF - 3;
+let lastChartEdgeToast = -Infinity;
+
+function keepWalkerOnChart() {
+  const min = -CHART_LIMIT;
+  const max = CHART_LIMIT;
+  let touched = false;
+  if (player.x < min) { player.x = min; player.vx = 0; touched = true; }
+  else if (player.x > max) { player.x = max; player.vx = 0; touched = true; }
+  if (player.z < min) { player.z = min; player.vz = 0; touched = true; }
+  else if (player.z > max) { player.z = max; player.vz = 0; touched = true; }
+  if (touched) {
+    const now = performance.now();
+    if (now - lastChartEdgeToast > 4500) {
+      lastChartEdgeToast = now;
+      showPickupToast('Chart edge — open sea stretches no further. Turn back inland.');
+    }
+  }
+}
+
 function update(dt) {
   // ---- Felled trees cracking, toppling and yielding logs ----
   updateFallingTrees(dt);
@@ -7940,6 +8436,7 @@ function update(dt) {
 
   player.x += player.vx * dt;
   player.z += player.vz * dt;
+  keepWalkerOnChart();
 
   // Trunks are solid: slide around them instead of walking through.
   if (state === 'playing') {
@@ -8319,8 +8816,8 @@ function render(now) {
   gl.uniform3f(waterUniforms.uCamPos, pose.x, pose.y, pose.z);
   gl.uniform1f(waterUniforms.uTime, animTime);
   gl.uniform1f(waterUniforms.uWind, reduceMotion ? 0.25 : 1);
-  gl.uniform1f(waterUniforms.uFadeStart, 96);
-  gl.uniform1f(waterUniforms.uFadeEnd, 140);
+  gl.uniform1f(waterUniforms.uFadeStart, WATER_FADE_START);
+  gl.uniform1f(waterUniforms.uFadeEnd, WATER_FADE_END);
   gl.uniform1f(waterUniforms.uFogDensity, fogDensity);
   gl.uniform1f(waterUniforms.uFogPower, FOG_POWER);
   gl.uniform3f(waterUniforms.uHorizonCol, palette.horizon[0], palette.horizon[1], palette.horizon[2]);
